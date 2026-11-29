@@ -209,7 +209,14 @@ void UArmGuideWidget::ApplyGuideInput(const FArmGuideInput& InInput)
 	if (DashedArmImage)
 	{
 		DashedArmImage->SetVisibility(bShowDashed ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
-		DashedArmImage->SetRenderTransformAngle(ComputeArmAngleDeg(InInput.bTargetValid ? InInput.TargetPercent : 1.0f));
+		// 2026.11.30 Lee startーーー 準備中の破線角度は下端（0%）へ固定 ーーー
+		// Ready の閾値（TargetPercent）は達成文案の比較（bReadyMeets）にのみ使い、破線の角度には
+		// 使わない。他モードは従来どおり実データへ追従する（無効時は最上端扱いのフォールバックも据え置き）
+		const float DashedAngleSourcePercent = (InInput.Mode == EArmGuideMode::Ready)
+			? 0.0f
+			: (InInput.bTargetValid ? InInput.TargetPercent : 1.0f);
+		DashedArmImage->SetRenderTransformAngle(ComputeArmAngleDeg(DashedAngleSourcePercent));
+		// 2026.11.30 Lee endーーー
 	}
 
 	// ---- テキスト群（変化検出付き適用） ----
