@@ -26,6 +26,8 @@ void UArmTrackerBridgeComponent::TickComponent(float DeltaTime, enum ELevelTick 
 	UFishingWiredDeviceSubsystem* Subsystem = FindSubsystem();
 	if (!Subsystem)
 	{
+		// サブシステムが無ければ注入できないため時刻も無効化する（センサ側の従来動作は触らない）
+		InvalidateInjectedTimestamp();
 		return;
 	}
 
@@ -43,6 +45,8 @@ void UArmTrackerBridgeComponent::TickComponent(float DeltaTime, enum ELevelTick 
 		}
 		bHasSmoothedPercent = false;
 		bHasRawAngle = false;
+		// データ無効のたびに橋渡し時刻を落とす（下流は「新サンプル無し」として扱う）
+		InvalidateInjectedTimestamp();
 		return;
 	}
 
@@ -125,6 +129,13 @@ void UArmTrackerBridgeComponent::TickComponent(float DeltaTime, enum ELevelTick 
 	if (DetectorPtr)
 	{
 		DetectorPtr->SetExternalHandData(SmoothedPercent, SpeedCmPerSec);
+		// 注入に成功したときだけソースサンプルの受信時刻を公開する（平滑値の更新とは切り離す）
+		LastInjectedTimestampSec = Sample.TimestampSec;
+		bHasInjectedTimestamp = FMath::IsFinite(LastInjectedTimestampSec);
+	}
+	else
+	{
+		InvalidateInjectedTimestamp();
 	}
 
 	if (bShowDebug && GEngine)
@@ -137,6 +148,18 @@ void UArmTrackerBridgeComponent::TickComponent(float DeltaTime, enum ELevelTick 
 			RawAngleDeg, SmoothedPercent, SpeedCmPerSec, Sample.AgeSeconds, *SourceText);
 		GEngine->AddOnScreenDebugMessage(30, 0.0f, FColor::Cyan, DebugMsg);
 	}
+}
+
+bool UArmTrackerBridgeComponent::GetLastInjectedSourceTimestampSec(double& OutTimestampSec) const
+{
+	OutTimestampSec = LastInjectedTimestampSec;
+	return bHasInjectedTimestamp;
+}
+
+void UArmTrackerBridgeComponent::InvalidateInjectedTimestamp()
+{
+	bHasInjectedTimestamp = false;
+	LastInjectedTimestampSec = 0.0;
 }
 
 UFishingWiredDeviceSubsystem* UArmTrackerBridgeComponent::FindSubsystem() const

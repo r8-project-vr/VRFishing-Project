@@ -270,55 +270,59 @@ void UFishingStateHandUpDown::HandleFailure()
 
 void UFishingStateHandUpDown::TickArrow(float InDeltaTime, float HandPercent)
 {
-	switch (ArrowState)
+	// 本編のガイドは目盛り全域 [0, 1] を往復する。移動と待ちの更新は共用の純関数へ委譲し、
+	// 端に到達したフレームだけ単程回数を加算する
+	if (UpdateArrowGuide(ArrowPosition, ArrowState, 0.0f, 1.0f, RecommendedSpeed, ArrowWaitThreshold, HandPercent, InDeltaTime))
+	{
+			// 2026.09.19 Tanimura startーーーーーーーーーーーーーーーーーーーーーーーーーーー
+			// 矢印が上端／下端まで移動しきった「単程1回」として加算する
+			CurrentUpAndDownCount++;
+			// 2026.09.19 Tanimura endーーーーーーーーーーーーーーーーーーーーーーーーーーー
+	}
+}
+
+bool UFishingStateHandUpDown::UpdateArrowGuide(float& InOutPosition, EFishArrowState& InOutState, float InLow, float InHigh,
+	float InSpeedPerSec, float InWaitThresholdRatio, float InHandPercent, float InDeltaTime)
+{
+	// 端で待つ判定幅は範囲幅に比例させる（範囲が狭くても上端・下端の判定帯が重ならない）
+	const float WaitTolerance = (InHigh - InLow) * InWaitThresholdRatio;
+
+	switch (InOutState)
 	{
 	case EFishArrowState::MovingUp:
-	{
-		ArrowPosition += RecommendedSpeed * InDeltaTime;
-		if (ArrowPosition >= 1.0f)
+		InOutPosition += InSpeedPerSec * InDeltaTime;
+		if (InOutPosition >= InHigh)
 		{
-			ArrowPosition = 1.0f;
-			ArrowState = EFishArrowState::WaitingAtTop;
-			// 2026.09.19 Tanimura startーーーーーーーーーーーーーーーーーーーーーーーーーーー
-			// 矢印が上端まで移動しきった「単程1回」として加算する
-			CurrentUpAndDownCount++;
-			// 2026.09.19 Tanimura endーーーーーーーーーーーーーーーーーーーーーーーーーーー
+			InOutPosition = InHigh;
+			InOutState = EFishArrowState::WaitingAtTop;
+			return true;
 		}
 		break;
-	}
 
 	case EFishArrowState::WaitingAtTop:
-	{
-		if (HandPercent >= (1.0f - ArrowWaitThreshold))
+		// 手が端へ追いつくのを待ってから折り返す（このフレームで移動はしない）
+		if (InHandPercent >= (InHigh - WaitTolerance))
 		{
-			ArrowState = EFishArrowState::MovingDown;
+			InOutState = EFishArrowState::MovingDown;
 		}
 		break;
-	}
 
 	case EFishArrowState::MovingDown:
-	{
-		ArrowPosition -= RecommendedSpeed * InDeltaTime;
-		if (ArrowPosition <= 0.0f)
+		InOutPosition -= InSpeedPerSec * InDeltaTime;
+		if (InOutPosition <= InLow)
 		{
-			ArrowPosition = 0.0f;
-			ArrowState = EFishArrowState::WaitingAtBottom;
-
-			// 2026.09.19 Tanimura startーーーーーーーーーーーーーーーーーーーーーーーーーーー
-			// 矢印が下端まで移動しきった「単程1回」として加算する
-			CurrentUpAndDownCount++;
-			// 2026.09.19 Tanimura endーーーーーーーーーーーーーーーーーーーーーーーーーーー
+			InOutPosition = InLow;
+			InOutState = EFishArrowState::WaitingAtBottom;
+			return true;
 		}
 		break;
-	}
 
 	case EFishArrowState::WaitingAtBottom:
-	{
-		if (HandPercent <= ArrowWaitThreshold)
+		if (InHandPercent <= (InLow + WaitTolerance))
 		{
-			ArrowState = EFishArrowState::MovingUp;
+			InOutState = EFishArrowState::MovingUp;
 		}
 		break;
 	}
-	}
+	return false;
 }

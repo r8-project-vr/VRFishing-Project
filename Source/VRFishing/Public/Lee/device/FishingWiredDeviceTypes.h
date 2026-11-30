@@ -103,6 +103,13 @@ struct FArmEulerSample
 	/** @brief Z軸角度（deg）= Yaw */
 	UPROPERTY(BlueprintReadOnly, Category = "Fishing|WiredDevice")
 	float AxisZDeg = 0.0f;
+
+	/**
+	 * @brief 受信時刻（FFishingDeviceSampleCore::TimestampSec の通過値。FPlatformTime::Seconds() 軸）。
+	 * @note UHT 非対象の純 C++ フィールド（BP には公開しない）。消費側がサンプルの並び順（厳密な増加）
+	 *       と鮮度をソース時刻で判定するために使う。bValid=false のときは意味を持たない。
+	 */
+	double TimestampSec = 0.0;
 };
 
 /**
