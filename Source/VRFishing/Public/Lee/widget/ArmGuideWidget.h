@@ -24,12 +24,15 @@ enum class EArmGuideMode : uint8
 	Hidden     UMETA(DisplayName = "非表示"),
 	Ready      UMETA(DisplayName = "準備"),
 	HandUpDown UMETA(DisplayName = "上下運動"),
-	Catching   UMETA(DisplayName = "つりあげ")
+	Catching   UMETA(DisplayName = "つりあげ"),
+	/** 手部可動範囲測定（単人テスト用）。文案・矢印の有無は追加入力で指定する */
+	Measurement UMETA(DisplayName = "測定")
 };
 
 /**
  * @brief 原図手臂 UI への最小入力セット（独立デモ/テスト用に全項目 BlueprintReadWrite）。
  * @note ゲームデータ→表示の変換のみを行い、判定ロジックは含まない。
+ *       Mode が Measurement のときだけ末尾 3 項目（…Text / bShowArrow）を使い、他モードは参照しない。
  */
 USTRUCT(BlueprintType)
 struct FArmGuideInput
@@ -67,6 +70,23 @@ struct FArmGuideInput
 	/** @brief 残り運動時間（秒）。「のこり N びょう」として表示する */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ArmGuide")
 	float RemainingSeconds = 0.0f;
+
+	// ==================== 測定モード（Measurement）だけで使う追加入力 ====================
+
+	/** @brief 行動提示テキスト（2 行目以降。空なら非表示）。測定の状態ごとに呼び出し側が組み立てる */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ArmGuide")
+	FText MeasurementPromptText;
+
+	/**
+	 * @brief 状態テキスト（最終行）。残り時間を表示しないときに出す。空なら非表示。
+	 * @note この領域は折り返さないため、1 行に収まる短い文案に限る
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ArmGuide")
+	FText MeasurementStatusText;
+
+	/** @brief 方向矢印を出すか（向きは ArrowState から決める。上昇／下降以外の状態では出さない） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ArmGuide")
+	bool bShowArrow = false;
 };
 
 /**
