@@ -19,6 +19,16 @@
 #include "VRFishingLog.h"
 // 2026.10.21 Lee endーーー
 
+namespace
+{
+	/** @brief 測定モード（Measurement）の提示文フォントサイズ [px]。結果 3 行＋案内 1 行を
+	 *  狭い提示エリアへ収めるための縮小値（他モードの既定値は触らない） */
+	constexpr float MeasurementPromptFontSize = 28.0f;
+
+	/** @brief 測定モードの最終行フォントサイズ [px] */
+	constexpr float MeasurementTimerFontSize = 24.0f;
+}
+
 UArmGuideWidget::UArmGuideWidget(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
@@ -88,6 +98,16 @@ void UArmGuideWidget::NativeConstruct()
 // 2026.10.21 Lee startーーー 入力適用（変化検出付き・点滅なし・補間なし） ーーー
 void UArmGuideWidget::ApplyGuideInput(const FArmGuideInput& InInput)
 {
+	// モード切替時だけ文字サイズを切り替える（LastInput 更新の前に判定する）。
+	// Measurement は結果 3 行＋案内 1 行を狭い提示エリアへ収めるため縮小フォントを使い、
+	// 他モードへ戻るときは既定サイズへ復帰させる。同モード中の毎フレーム呼び出しでは何もしない
+	const bool bMeasurement = (InInput.Mode == EArmGuideMode::Measurement);
+	if (bMeasurement != (LastInput.Mode == EArmGuideMode::Measurement))
+	{
+		SetupTextStyle(PromptText, bMeasurement ? MeasurementPromptFontSize : PromptFontSize);
+		SetupTextStyle(TimerText, bMeasurement ? MeasurementTimerFontSize : TimerFontSize);
+	}
+
 	LastInput = InInput;
 
 	if (!RootCanvas)
@@ -110,6 +130,9 @@ void UArmGuideWidget::ApplyGuideInput(const FArmGuideInput& InInput)
 	FText ArrowGlyph;
 	FText PromptString;
 	FText TimerString;
+
+	// 残り時間は秒の切り上げで 1 秒単位表示（回数は表示しない）。上下運動と測定モードで共用する
+	const FText CountdownString = FText::FromString(FString::Printf(TEXT("のこり %d びょう"), FMath::CeilToInt32(FMath::Max(0.0f, InInput.RemainingSeconds))));
 
 	// Ready の達成判定は表示用の比較（本番判定は ReadyState 側）。無効データは 0 と見なさない
 	const bool bReadyMeets = (InInput.bHandValid && InInput.bTargetValid && InInput.HandPercent <= InInput.TargetPercent);
@@ -164,8 +187,7 @@ void UArmGuideWidget::ApplyGuideInput(const FArmGuideInput& InInput)
 			PromptString = WaitingForHandText;
 		}
 		bShowTimer = InInput.bShowTimer;
-		// 残り時間は秒の切り上げで 1 秒単位表示（回数は表示しない）
-		TimerString = FText::FromString(FString::Printf(TEXT("のこり %d びょう"), FMath::CeilToInt32(FMath::Max(0.0f, InInput.RemainingSeconds))));
+		TimerString = CountdownString;
 		break;
 
 	case EArmGuideMode::Catching:
@@ -183,6 +205,31 @@ void UArmGuideWidget::ApplyGuideInput(const FArmGuideInput& InInput)
 			// センサ無効：矢印も隠して中性の待機文案（0% を挙上動作ありと扱わない）
 			PromptString = WaitingForHandText;
 		}
+		break;
+
+	case EArmGuideMode::Measurement:
+		// 測定モード: 出す内容は追加入力で決める（本 Widget は測定状態を知らない）。
+		// 手位置が無効な間（信号待ち）は腕も破線も矢印も出さない
+		bShowSolid = InInput.bHandValid;
+		bShowDashed = (InInput.bHandValid && InInput.bTargetValid);
+		bShowArrow = (InInput.bHandValid && InInput.bShowArrow);
+		switch (InInput.ArrowState)
+		{
+		case EFishArrowState::MovingUp:
+			ArrowGlyph = ArrowUpGlyph;
+			break;
+		case EFishArrowState::MovingDown:
+			ArrowGlyph = ArrowDownGlyph;
+			break;
+		default:
+			// 上昇／下降以外の矢印状態では出さない
+			bShowArrow = false;
+			break;
+		}
+		PromptString = InInput.MeasurementPromptText;
+		// 最終行: 残り時間の指定があれば残り時間、無ければ状態テキスト（空なら出さない）
+		TimerString = InInput.bShowTimer ? CountdownString : InInput.MeasurementStatusText;
+		bShowTimer = !TimerString.IsEmpty();
 		break;
 
 	case EArmGuideMode::Hidden:

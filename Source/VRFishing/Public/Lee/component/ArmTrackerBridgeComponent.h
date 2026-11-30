@@ -64,6 +64,15 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Fishing|WiredDevice|Calibration")
 	void SendDeviceCalibrationRequest();
 
+	/**
+	 * @brief 最後にセンサへの注入へ成功したソースサンプルの受信時刻を取得する。
+	 * @param OutTimestampSec 受信時刻（FPlatformTime::Seconds() 軸。FArmEulerSample::TimestampSec と同一値）
+	 * @return 有効な時刻を保持しているか。データ無効/古い/未注入/サブシステム無しの Tick では毎回 false
+	 * @note 純 C++（UHT 非対象）。平滑化は毎フレーム値を動かすが、本時刻はソースサンプルが
+	 *       更新されたときだけ変わる。下流は「時刻が厳密に増えたときだけ標本化」すればよい。
+	 */
+	bool GetLastInjectedSourceTimestampSec(double& OutTimestampSec) const;
+
 	// ==================== 設定パラメータ ====================
 
 	/** @brief 上下運動判定に使うオイラー軸（装着方向により変更。実機で要確認） */
@@ -117,4 +126,13 @@ private:
 	/** @brief 平滑化後の HandHeightPercent（速度算出に使う前回値） */
 	float SmoothedPercent = 0.5f;
 	bool bHasSmoothedPercent = false;
+
+	/** @brief 最後に注入したソースサンプルの受信時刻（FPlatformTime::Seconds() 軸） */
+	double LastInjectedTimestampSec = 0.0;
+
+	/** @brief LastInjectedTimestampSec が有効か（注入しなかった Tick ごとに落とす） */
+	bool bHasInjectedTimestamp = false;
+
+	/** @brief 注入時刻を無効化する（注入しなかった経路で必ず呼ぶ） */
+	void InvalidateInjectedTimestamp();
 };

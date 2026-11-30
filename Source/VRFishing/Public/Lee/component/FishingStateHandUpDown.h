@@ -48,6 +48,26 @@ public:
 	virtual bool IsTimeCountingState() const override;
 	// 2026.09.08 谷村 endーーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 
+	// ==================== 矢印ガイドの共有更新 ====================
+
+	/**
+	 * @brief 矢印ガイド（上端と下端の間を往復する破線）の 1 フレーム分を更新する純関数。
+	 * @param InOutPosition ガイド位置（Low〜High と同じ尺度）。端を越えたら端へ挟む
+	 * @param InOutState ガイド状態（移動中／上端待ち／下端待ち）
+	 * @param InLow 下端
+	 * @param InHigh 上端
+	 * @param InSpeedPerSec 移動速度（全目盛り比率の 1 秒あたり。範囲が狭いほど単程時間は短くなる）
+	 * @param InWaitThresholdRatio 端で待つ判定幅（範囲幅に対する比率。上下の判定帯が重ならない）
+	 * @param InHandPercent 手位置（ガイドと同じ尺度。範囲外の値でも挟まずに比較へ使う）
+	 * @param InDeltaTime フレーム時間 [秒]
+	 * @return このフレームでガイドが端に到達したか（単程 1 回）
+	 * @note 1 フレームで扱うのは呼び出し時の 1 状態だけ（到達したフレームで待ち判定はしない）。
+	 *       本編（Low = 0 / High = 1）と、測定で得た端点の間を往復するテストガイドが同じ更新を共有する。
+	 *       Low = 0 / High = 1 のとき旧 TickArrow の四状態更新と同じ結果になる。
+	 */
+	static bool UpdateArrowGuide(float& InOutPosition, EFishArrowState& InOutState, float InLow, float InHigh,
+		float InSpeedPerSec, float InWaitThresholdRatio, float InHandPercent, float InDeltaTime);
+
 	// ==================== 設定パラメータ ====================
 
 	// ---- 上下カウント ----

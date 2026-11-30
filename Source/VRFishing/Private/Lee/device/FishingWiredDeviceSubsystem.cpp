@@ -275,6 +275,8 @@ FArmEulerSample UFishingWiredDeviceSubsystem::GetLatestArmEuler()
 	Sample.AxisXDeg = Core.AxisXDeg;
 	Sample.AxisYDeg = Core.AxisYDeg;
 	Sample.AxisZDeg = Core.AxisZDeg;
+	// 受信時刻をそのまま通過する（BP 非公開。橋渡し先がサンプルの順序・鮮度をソース時刻で判定する）
+	Sample.TimestampSec = Core.TimestampSec;
 	return Sample;
 }
 
