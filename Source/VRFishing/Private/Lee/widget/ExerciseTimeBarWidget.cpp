@@ -1,6 +1,9 @@
 // Copyright 2026 JEC ProjectVR TeamRehab. All Rights Reserved.
 
 #include "Lee/widget/ExerciseTimeBarWidget.h"
+// 2026.11.30 Lee startーーー チュートリアル世界判定 ーーー
+#include "Lee/Actor/FishingTutorialGameMode.h"
+// 2026.11.30 Lee endーーー
 #include "Lee/widget/ExerciseSecondsReader.h"
 #include "Lee/component/FishingStateHandUpDown.h"
 #include "Tanimura/Component/FishingReelStateComponent.h"
@@ -23,6 +26,11 @@ UExerciseTimeBarWidget::UExerciseTimeBarWidget(const FObjectInitializer& ObjectI
 void UExerciseTimeBarWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+
+	// 2026.11.30 Lee startーーー チュートリアル世界の判定（生成時に 1 回だけ） ーーー
+	// チュートリアル世界では本編の運動時間バーを出さない（進行表示はチュートリアル側に委ねる）
+	bTutorialWorld = AFishingTutorialGameMode::IsTutorialWorld(GetWorld());
+	// 2026.11.30 Lee endーーー
 
 	TryInitializeComponents();
 
@@ -206,6 +214,15 @@ void UExerciseTimeBarWidget::RefreshTotalSeconds()
 
 void UExerciseTimeBarWidget::ApplyVisibility()
 {
+	// 2026.11.30 Lee startーーー チュートリアル世界は常に折りたたむ ーーー
+	// 運動ステート判定（bExerciseActive）より優先して自 Widget ごと隠す（魚アイコンも一緒に隠れる）
+	if (bTutorialWorld)
+	{
+		SetVisibility(ESlateVisibility::Collapsed);
+		return;
+	}
+	// 2026.11.30 Lee endーーー
+
 	if (!bDisplayOnlyInExerciseStates)
 	{
 		SetVisibility(ESlateVisibility::Visible);

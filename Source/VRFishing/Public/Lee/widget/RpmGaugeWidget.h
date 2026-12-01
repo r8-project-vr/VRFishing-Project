@@ -97,6 +97,8 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gauge|Slots", meta = (BindWidgetOptional))
 	TObjectPtr<UImage> Image_Needle;
 
+	// 2026.12.01 Lee startーーー 表示設定ブロックを public へ（チュートリアルパネルから拡大表示スタイルを直接設定するため） ーーー
+public:
 	// ==================== 表示設定（ゲージ形状） ====================
 
 	/** @brief 0 RPM 側の針角度（度）。0=真上・正=時計回り（例：-120=左下 8時方向） */
@@ -298,6 +300,31 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "Gauge|RPM")
 	void OnGaugeRPMChanged(float InDisplayedRPM, EHandSpeedState State);
 
+public:
+	// ==================== チュートリアルパネルからの表示制御（2026.12.01 Lee。本編 HUD からは呼ばない） ====================
+
+	/**
+	 * @brief 見本再生などで針の表示値を外部から与える（実 RPM の購読より優先する）。
+	 * @param InRPM 針の目標値 [RPM]
+	 * @param bActive 有効表示か（false は 0 へ戻し未判定色へ戻す）
+	 * @note 純表示。針の平滑追従・色（判定状態）・帯の角度は実データのときと同じ経路で決まる
+	 */
+	void SetTutorialDisplayValue(float InRPM, bool bActive);
+
+	/** @brief 外部表示値を解除し、実 RPM（OnRPMCalculated）への追従へ戻す */
+	void ClearTutorialDisplayValue();
+
+	/**
+	 * @brief 帯と針の色を描くための閾値を外部から指定する（実判定が使う値と同じものを渡すこと）。
+	 * @param InMinRPM 遅すぎ閾値。0 以下で指定解除（通常の解決へ戻す）
+	 * @param InMaxRPM 速すぎ閾値
+	 */
+	void SetTutorialThresholds(float InMinRPM, float InMaxRPM);
+
+	/** @brief 針を 0 へ戻し未受信状態にする（練習のやり直しで測定基線をリセットするときに使う） */
+	void ResetNeedle();
+	// 2026.12.01 Lee endーーー
+
 private:
 	// ==================== デリゲート ハンドラ ====================
 
@@ -453,4 +480,21 @@ private:
 
 	/** @brief 表示中の針角度（度） */
 	float NeedleAngleDeg = 0.0f;
+
+	// 2026.12.01 Lee startーーー チュートリアルパネルからの表示制御用の状態 ーーー
+	/** @brief 針が実 RPM ではなく外部表示値へ追従しているか */
+	bool bTutorialDisplayOverride = false;
+
+	/** @brief 外部表示値の針の目標 [RPM] */
+	float TutorialDisplayRPM = 0.0f;
+
+	/** @brief 外部表示値を有効表示するか（false は 0 へ戻す） */
+	bool bTutorialDisplayActive = false;
+
+	/** @brief 外部指定の遅すぎ閾値（0 以下＝通常の解決へ戻す） */
+	float TutorialMinRPM = 0.0f;
+
+	/** @brief 外部指定の速すぎ閾値（0 以下＝通常の解決へ戻す） */
+	float TutorialMaxRPM = 0.0f;
+	// 2026.12.01 Lee endーーー
 };

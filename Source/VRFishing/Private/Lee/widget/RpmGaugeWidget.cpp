@@ -93,11 +93,23 @@ void URpmGaugeWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 		RefreshThresholds();
 	}
 
+	// 2026.12.01 Lee startーーー 外部表示値（チュートリアルの見本再生）への追従 ーーー
+	// フェーズゲートと減衰の代わりに、外部から与えられた値をそのまま針の目標にする
+	if (bTutorialDisplayOverride)
+	{
+		TargetRPMForNeedle = bTutorialDisplayActive ? TutorialDisplayRPM : 0.0f;
+		bDecaying = false;
+		bHasEverReceivedRPM = bTutorialDisplayActive;
+		GaugeState = bTutorialDisplayActive
+			? LeeReelRpm::ClassifyRPM(SafeMinRPM, SafeMaxRPM, TutorialDisplayRPM)
+			: EHandSpeedState::TooSlow;
+	}
+	// 2026.12.01 Lee endーーー
 	// ---- 減衰判定 ----
 	// リールフェーズ中は最後に受け取った RPM を保持する（入力が止まっても 0 に戻さない）。
 	// RPM は 1 回転ごとの更新のため、無入力で 0 に戻すと低速回転時に針が往復してしまうため。
 	// リールフェーズ外へ抜けたらセットの区切りとして 0 へ緩やかに戻す。
-	if (bHasEverReceivedRPM && !bDecaying && bDisplayOnlyInReelPhase && !bGaugeActive)
+	else if (bHasEverReceivedRPM && !bDecaying && bDisplayOnlyInReelPhase && !bGaugeActive)
 	{
 		TargetRPMForNeedle = 0.0f;
 		bDecaying = true;
@@ -222,6 +234,13 @@ int32 URpmGaugeWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 
 void URpmGaugeWidget::HandleRPMCalculated(float NewRPM)
 {
+	// 2026.12.01 Lee startーーー 外部表示値の間は実 RPM を受け流す（見本再生中の残通知を描き混ぜない） ーーー
+	if (bTutorialDisplayOverride)
+	{
+		return;
+	}
+	// 2026.12.01 Lee endーーー
+
 	if (!bDisplayOnlyInReelPhase || bGaugeActive)
 	{
 		TargetRPMForNeedle = NewRPM;
@@ -354,6 +373,16 @@ void URpmGaugeWidget::RefreshThresholds()
 		SafeMinRPM = 0.0f;
 		SafeMaxRPM = FallbackSafeMaxRPM;
 	}
+
+	// 2026.12.01 Lee startーーー 外部指定の閾値（チュートリアル: 実判定が使う値と同じもの）を最優先する ーーー
+	// 未入力の間はデバイス予測に頼るため入力モードと予測が食い違う場合がある。チュートリアルは
+	// 練習モードから閾値を確定して渡すことで、帯・針の色・満量程が最初の 1 回転から判定と一致する
+	if (TutorialMinRPM > 0.0f && TutorialMaxRPM > 0.0f)
+	{
+		SafeMinRPM = TutorialMinRPM;
+		SafeMaxRPM = FMath::Max(TutorialMaxRPM, SafeMinRPM);
+	}
+	// 2026.12.01 Lee endーーー
 
 	// ---- 満量程の決定（モードごとに基準が異なる） ----
 	float EffectiveBaseRPM = 0.0f;
@@ -669,4 +698,46 @@ FLinearColor URpmGaugeWidget::ResolveNeedleColor() const
 	case EHandSpeedState::TooFast: return StateTooFastColor;
 	default:                       return NeedleColor;
 	}
+}
+
+// ==================== チュートリアルパネルからの表示制御（2026.12.01 Lee） ====================
+
+void URpmGaugeWidget::SetTutorialDisplayValue(float InRPM, bool bActive)
+{
+	// 以後の Tick は実 RPM とフェーズゲートを無視してこの値へ針を動かす
+	bTutorialDisplayOverride = true;
+	TutorialDisplayRPM = FMath::Max(InRPM, 0.0f);
+	bTutorialDisplayActive = bActive;
+
+	// 帯の再構築を待たずに針の色へ即反映する（値が同じでも毎回確定させる）
+	if (bActive)
+	{
+		GaugeState = LeeReelRpm::ClassifyRPM(SafeMinRPM, SafeMaxRPM, TutorialDisplayRPM);
+	}
+}
+
+void URpmGaugeWidget::ClearTutorialDisplayValue()
+{
+	bTutorialDisplayOverride = false;
+	TargetRPMForNeedle = 0.0f;
+	bDecaying = false;
+}
+
+void URpmGaugeWidget::SetTutorialThresholds(float InMinRPM, float InMaxRPM)
+{
+	TutorialMinRPM = InMinRPM;
+	TutorialMaxRPM = InMaxRPM;
+
+	// 次の定期更新を待たずに反映する（0 以下なら通常の解決へ戻る）
+	RefreshThresholds();
+	bDrawCacheDirty = true;
+}
+
+void URpmGaugeWidget::ResetNeedle()
+{
+	DisplayedRPM = 0.0f;
+	TargetRPMForNeedle = 0.0f;
+	bDecaying = false;
+	bHasEverReceivedRPM = false;
+	GaugeState = EHandSpeedState::TooSlow;
 }

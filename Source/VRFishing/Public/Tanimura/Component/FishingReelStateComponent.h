@@ -59,9 +59,30 @@ public:
 	double GetLastRevolutionTime() const { return LastRevolutionTime; }
 	// 2026.10.29 Lee endーーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 
+	// 2026.12.01 Lee startーーーーーーーーーーーーーーーーーーーーーーーーーーーーー
+	/**
+	 * @brief 最後に前方向の回転入力を受けた時刻を取得する（デバッグ/チュートリアル用。GetTimeSeconds 軸）。
+	 * @note ホイールはノット受領ごと、実機は前進周期イベントごとに更新する。逆方向の周期は更新しない。
+	 *       EnterState で 0 に戻る（＝未入力）。チュートリアルが「回転入力が止まった」ことを見るために
+	 *       使う公開のみの追加で、停止検知・速度判定そのものは本編どおり
+	 */
+	double GetLastInputGameTime() const { return LastInputGameTime; }
+	// 2026.12.01 Lee endーーーーーーーーーーーーーーーーーーーーーーーーーーーーー
+
 	// 回転カウントを初期化する関数
 	UFUNCTION(BlueprintCallable, Category = "Reel Simulator")
 	void ResetRevolutionCount();
+
+	// 2026.11.30 Lee startーーー チュートリアル練習モード（ネイティブ専用 API） ーーー
+	/**
+	 * @brief チュートリアル練習モードへ切替する（C++ 専用。チュートリアル GameMode 側から設定する）。
+	 * @param bInTutorialPractice true＝UpdateState 内の運動時間減算と 0 到達の成功完了を停止する。
+	 *        実回転の角度積分・RPM 通知（OnRPMCalculated）・速度判定・停止検知（停止=失敗）は
+	 *        本編どおり動かす。成否の主導はチュートリアル側が担う
+	 * @note 既定は false（本編と同一挙動）。本編レベルでは呼ばないこと
+	 */
+	void SetTutorialPractice(bool bInTutorialPractice) { bTutorialPractice = bInTutorialPractice; }
+	// 2026.11.30 Lee endーーー
 
 	// 今回セットの累積回転数を取得する（リザルト集計用）
 	UFUNCTION(BlueprintPure, Category = "Reel Simulator")
@@ -169,8 +190,17 @@ private:
 	// RPMの許容範囲判定（速すぎ・遅すぎ）と失敗判定を行う。MistakeCountLimit は連続ミス許容回数（判定間隔換算済み）
 	void JudgeRPM(float CalculatedRPM, float MaxAllowedRPM, float MinRPM, int32 MistakeCountLimit);
 
+	// 2026.11.30 Lee startーーー
+	/** @brief チュートリアル練習モード（true の間は UpdateState の計時・時間完了だけを停止。既定 false＝本編どおり） */
+	bool bTutorialPractice = false;
+	// 2026.11.30 Lee endーーー
+
 	// ミスログを画面と出力ログに表示する
 	void ShowErrorLog(bool bIsTooFast, float CurrentRPM, int32 MistakeCountLimit);
 
 	double	LastRevolutionTime;		// 最後に1回転を完了した時刻（秒、停止検知に使用）
+
+	// 2026.12.01 Lee startーーーーーーーーーーーーーーーーーーーーーーーーーーーーー
+	double	LastInputGameTime;		// 最後に前方向の回転入力を受けた時刻（秒、0=未入力。チュートリアルの停止提示用）
+	// 2026.12.01 Lee endーーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 };

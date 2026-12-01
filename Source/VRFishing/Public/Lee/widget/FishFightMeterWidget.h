@@ -467,4 +467,9 @@ private:
 	FFloatProperty* CachedReadyPercentProperty = nullptr;
 
 	// 2026.10.21 Lee endーーー
+
+	// 2026.11.30 Lee startーーー チュートリアル世界フラグ ーーー
+	/** @brief チュートリアル世界で生成されたか（NativeConstruct で 1 回だけ判定。本編の腕カウントダウン提供を止める） */
+	bool bTutorialWorld = false;
+	// 2026.11.30 Lee endーーー
 };

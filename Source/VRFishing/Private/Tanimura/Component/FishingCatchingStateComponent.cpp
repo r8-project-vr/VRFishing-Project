@@ -23,6 +23,11 @@ void UFishingCatchingStateComponent::EnterState()
 	// 経過時間と完了フラグを初期化
 	ElapsedTime = 0.0f;
 	bIsCompleted = false;
+
+	// 2026.12.01 Lee startーーー チュートリアル練習は「未下ろし」から始める ーーー
+	// 本編（bTutorialPractice=false）では参照されない値のため無条件に戻しても影響しない
+	bTutorialArmed = false;
+	// 2026.12.01 Lee endーーー
 }
 
 void UFishingCatchingStateComponent::UpdateState(float DeltaTime)
@@ -44,6 +49,20 @@ void UFishingCatchingStateComponent::UpdateState(float DeltaTime)
 	// 手が頭上 RequiredUpDistance cm を超えた瞬間に収竿完了（維持時間は要求しない）
 	const bool bIsHandRaised = HandHeightDetector.IsValid()
 		&& (HandHeightDetector->GetHandHeightBelowHeadCm() <= -RequiredUpDistance);
+
+	// 2026.12.01 Lee startーーー チュートリアル練習では「いったん下ろしてから」を要求する ーーー
+	// いきなり目標より上に手がある状態で完了にしない。目標線より TutorialArmMarginCm 分だけ下に
+	// 手が下がった時点で armed になり、その後の上げだけで本編と同じ完了判定を通す
+	if (bTutorialPractice && !bTutorialArmed)
+	{
+		if (HandHeightDetector.IsValid()
+			&& (HandHeightDetector->GetHandHeightBelowHeadCm() >= -(RequiredUpDistance - TutorialArmMarginCm)))
+		{
+			bTutorialArmed = true;
+		}
+		return;
+	}
+	// 2026.12.01 Lee endーーー
 
 	if (bIsHandRaised) {
 		bIsCompleted = true;

@@ -18,6 +18,9 @@
 #include "Tanimura/Component/FishingResultStateComponent.h"
 #include "Tanimura/Component/FishingStateComponentBase.h"
 #include "Tanimura/Component/FishingStateManagerComponent.h"
+// 2026.11.30 Lee startーーー チュートリアル世界判定 ーーー
+#include "Lee/Actor/FishingTutorialGameMode.h"
+// 2026.11.30 Lee endーーー
 #include "VRFishingLog.h"
 
 UFishingRodVisualizerComponent::UFishingRodVisualizerComponent()
@@ -44,6 +47,19 @@ void UFishingRodVisualizerComponent::BeginPlay()
 	{
 		return;
 	}
+
+	// 2026.11.30 Lee startーーー チュートリアル世界では竿と糸を生成せず Tick も止める ーーー
+	// 手メッシュだけは隠してチュートリアル固有の提示（今後のタスク）を主役にする。
+	// 竿・釣り糸の生成（SpawnRodActor）と自 Tick を跳ばす。手メッシュ再適用は Tick 経由のため
+	// 止まったままになるが、チュートリアル世界では BP 側の再表示対策も不要と割り切る
+	if (AFishingTutorialGameMode::IsTutorialWorld(GetWorld()))
+	{
+		HideHandMeshes();
+		SetComponentTickEnabled(false);
+		UE_LOG(LogFishing, Log, TEXT("[RodView] チュートリアル世界のため竿の生成と Tick を抑止しました"));
+		return;
+	}
+	// 2026.11.30 Lee endーーー
 
 	// --- 実行時キャッシュの構築（カメラ / 状態マネージャ / センサ / 同期元コントローラ） ---
 	CachedCamera = Owner->FindComponentByClass<UCameraComponent>();

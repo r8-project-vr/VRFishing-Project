@@ -149,4 +149,9 @@ private:
 
 	/** @brief GameMode 未取得時の分母フォールバック（両ステート EnterState のハードコード 20 秒と同一源） */
 	float FallbackTotalSeconds = 20.0f;
+
+	// 2026.11.30 Lee startーーー チュートリアル世界フラグ ーーー
+	/** @brief チュートリアル世界で生成されたか（NativeConstruct で 1 回だけ判定。ApplyVisibility で常に折りたたむ） */
+	bool bTutorialWorld = false;
+	// 2026.11.30 Lee endーーー
 };

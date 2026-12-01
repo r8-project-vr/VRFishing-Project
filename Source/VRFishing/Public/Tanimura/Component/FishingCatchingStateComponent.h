@@ -31,6 +31,22 @@ public:
 	virtual FString GetStateDisplayName() const override; // ステートの表示名（ログ・UI表示用）
 	// 2026.08.05 Lee endーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 
+	// 2026.12.01 Lee startーーー チュートリアル練習モード（ネイティブ専用 API） ーーー
+	/**
+	 * @brief チュートリアル練習モードへ切替する（C++ 専用。チュートリアル GameMode 側から設定する）。
+	 * @param bInTutorialPractice true＝「いったん目標より下へ下ろしてから上げる」を要求する。
+	 *        入った直後や目標より上に手がある間は完了せず、目標線より下がってから（以下 armed）上げた瞬間だけ完了する
+	 * @note 既定は false（本編と同一挙動：頭上到達の瞬間に完了）。本編レベルでは呼ばないこと
+	 */
+	void SetTutorialPractice(bool bInTutorialPractice) { bTutorialPractice = bInTutorialPractice; }
+
+	/**
+	 * @brief チュートリアル練習で「下ろしてから上げる」の下ろしが済んだか（上げると完了できる状態か）。
+	 * @return 済んでいれば true。未完了の間は下ろすよう促す提示を出す
+	 */
+	bool IsTutorialArmed() const { return bTutorialArmed; }
+	// 2026.12.01 Lee endーーー
+
 protected:
 	// 2026.08.31 Lee startーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 	//// 完了とみなすまでの経過時間（秒）
@@ -53,4 +69,15 @@ private:
 
 	// 完了フラグ
 	bool bIsCompleted;
+
+	// 2026.12.01 Lee startーーー チュートリアル練習モードの内部状態 ーーー
+	/** @brief チュートリアル練習モード（true＝下ろしてから上げる方式。既定 false＝本編どおり） */
+	bool bTutorialPractice = false;
+
+	/** @brief 下ろしが済んで上げると完了できる状態か（EnterState で false へ戻る） */
+	bool bTutorialArmed = false;
+
+	/** @brief 「下ろした」とみなす目標線からの余裕 [cm]。目標線よりこの分だけ下で判定する */
+	float TutorialArmMarginCm = 10.0f;
+	// 2026.12.01 Lee endーーー
 };

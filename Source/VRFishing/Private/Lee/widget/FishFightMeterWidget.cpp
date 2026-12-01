@@ -22,6 +22,9 @@
 #include "Tanimura/Component/FishingResultStateComponent.h"
 #include "GameFramework/Pawn.h"
 #include "Engine/Engine.h"
+// 2026.11.30 Lee startーーー チュートリアル世界判定 ーーー
+#include "Lee/Actor/FishingTutorialGameMode.h"
+// 2026.11.30 Lee endーーー
 #include "VRFishingLog.h"
 
 UFishFightMeterWidget::UFishFightMeterWidget(const FObjectInitializer& ObjectInitializer)
@@ -40,6 +43,12 @@ UFishFightMeterWidget::UFishFightMeterWidget(const FObjectInitializer& ObjectIni
 void UFishFightMeterWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+
+	// 2026.11.30 Lee startーーー チュートリアル世界の判定（生成時に 1 回だけ） ーーー
+	// チュートリアル世界では本編の腕カウントダウン（残り運動時間表示）を提供しない。
+	// HUD の他の要素（ステップバー・手ガイド・RPM ゲージ）は本編どおり維持する
+	bTutorialWorld = AFishingTutorialGameMode::IsTutorialWorld(GetWorld());
+	// 2026.11.30 Lee endーーー
 
 	// 2026.10.22 Lee startーーー デザイナー用プレビューの実行時隠蔽 ーーー
 	// WBP 内の ArmGuidePreview（Codex 追加・デザイナー表示専用）は、実行時・旧 UI 復帰時とも
@@ -796,8 +805,15 @@ FArmGuideInput UFishFightMeterWidget::BuildArmGuideInput()
 			Input.bTargetValid = true;
 			Input.TargetPercent = HandUpDownState->ArrowPosition;
 			Input.ArrowState = HandUpDownState->ArrowState;
-			Input.bShowTimer = true;
-			Input.RemainingSeconds = FMath::Max(0.0f, HandUpDownState->RemainingExerciseSeconds);
+			// 2026.11.30 Lee startーーー チュートリアル世界では本編の腕カウントダウンを出さない ーーー
+			// 破線ガイド（手ガイド）自体は本編どおり維持し、残り時間の提示だけを止める
+			//（チュートリアル側の進行表示に委ねる）
+			if (!bTutorialWorld)
+			{
+				Input.bShowTimer = true;
+				Input.RemainingSeconds = FMath::Max(0.0f, HandUpDownState->RemainingExerciseSeconds);
+			}
+			// 2026.11.30 Lee endーーー
 		}
 		break;
 

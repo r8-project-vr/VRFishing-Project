@@ -27,7 +27,12 @@ void UFishingStateHandUpDown::EnterState()
 
 	// 矢印状態を初期化
 	ArrowPosition = 0.0f;
-	ArrowState = EFishArrowState::MovingUp;
+	//ArrowState = EFishArrowState::MovingUp;
+	// 2026.12.01 Lee startーーー チュートリアル練習は下端待ちから開始する ーーー
+	// 練習は「手を下端へ下ろしてから上げる」に合わせたい。下端待ちから始めると手が下端へ届くまで
+	// 矢印は動かず（本編の下端待ちと同一の更新）、届いた時点で上昇へ切り替わる。本編は従来どおり上昇開始
+	ArrowState = bTutorialPractice ? EFishArrowState::WaitingAtBottom : EFishArrowState::MovingUp;
+	// 2026.12.01 Lee endーーー
 
 	// スコア状態を初期化
 	CurrentScore = 0.0f;
@@ -75,6 +80,14 @@ void UFishingStateHandUpDown::UpdateState(float DeltaTime)
 	{
 		return;
 	}
+
+	// 2026.12.01 Lee startーーー チュートリアル練習で案内を止めている間は何も更新しない ーーー
+	// 通過後の提示中に矢印が再び動き出さないようにする（表示は現在の値で保たれる）
+	if (bTutorialGuideHeld)
+	{
+		return;
+	}
+	// 2026.12.01 Lee endーーー
 
 	const float HandHeightPercent = Detector->HandHeightPercent;
 	const float HandPercentSpeed = Detector->HandPercentSpeed;
@@ -154,22 +167,31 @@ void UFishingStateHandUpDown::UpdateState(float DeltaTime)
 
 	// ==================== 3.5 運動時間での完了判定 ====================
 
-	// 残り運動時間を減算し、0以下になったら時間ベースで成功として完了する
-	RemainingExerciseSeconds -= DeltaTime;
-	if (RemainingExerciseSeconds <= 0.0f) {
-		RemainingExerciseSeconds = 0.0f;
+	// 2026.11.30 Lee startーーー チュートリアル練習モードは計時と時間完了だけ停止 ーーー
+	// 矢印・スコア・往復カウントの運動更新と失敗検知（下記 4.）は本編どおり。
+	// 時間での成功完了を行わない分、成否はチュートリアル側が主導する
+	if (!bTutorialPractice)
+	{
+	// 2026.11.30 Lee endーーー
+		// 残り運動時間を減算し、0以下になったら時間ベースで成功として完了する
+		RemainingExerciseSeconds -= DeltaTime;
+		if (RemainingExerciseSeconds <= 0.0f) {
+			RemainingExerciseSeconds = 0.0f;
 
-		// 最終スコアを全フレームの真の平均から算出
-		if (TotalFrameCount > 0) {
-			FinalScore = (TotalQualitySum / TotalFrameCount) * 100.0f;
-		}
-		else {
-			FinalScore = 0.0f;
-		}
+			// 最終スコアを全フレームの真の平均から算出
+			if (TotalFrameCount > 0) {
+				FinalScore = (TotalQualitySum / TotalFrameCount) * 100.0f;
+			}
+			else {
+				FinalScore = 0.0f;
+			}
 
-		bIsCompleted = true;
-		OnFishingStateCompleted.Broadcast(true);
+			bIsCompleted = true;
+			OnFishingStateCompleted.Broadcast(true);
+		}
+	// 2026.11.30 Lee startーーー
 	}
+	// 2026.11.30 Lee endーーー
 	// 2026.09.09 谷村 endーーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 
 	// ==================== 4. 失敗検知（過速・過遅） ====================
@@ -185,7 +207,11 @@ void UFishingStateHandUpDown::UpdateState(float DeltaTime)
 	}
 
 	// 失敗発動（bIsCompleted ガード: 乱れ動作中にカウントが偶然達した場合の二重発火防止。成功優先）
-	if (!bIsCompleted && FailTimeAccumulated >= FailTimeSeconds)
+	//if (!bIsCompleted && FailTimeAccumulated >= FailTimeSeconds)
+	// 2026.12.01 Lee startーーー チュートリアル練習では持続的低品質による失敗を発動しない ーーー
+	// 矢印より速く・遅く動いても練習は続行し、矯正はチュートリアル側の提示で行う
+	if (!bTutorialPractice && !bIsCompleted && FailTimeAccumulated >= FailTimeSeconds)
+	// 2026.12.01 Lee endーーー
 	{
 		HandleFailure();
 	}

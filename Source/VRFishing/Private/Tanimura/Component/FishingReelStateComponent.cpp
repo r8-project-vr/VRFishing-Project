@@ -5,6 +5,7 @@
 
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "Lee/Actor/FishingTutorialGameMode.h"
 #include "Tanimura/FishingGameModeBase.h"
 // 2026.08.20 Lee startーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 #include "VRFishingLog.h"
@@ -30,6 +31,9 @@ UFishingReelStateComponent::UFishingReelStateComponent()
     TargetRevolutionCount = 10;
     CurrentRevolutionCount = 0;
     LastRevolutionTime = 0.0;
+    // 2026.12.01 Lee startーーー 入力時刻の初期化（0=未入力） ーーー
+    LastInputGameTime = 0.0;
+    // 2026.12.01 Lee endーーー
 
     OverRPMCount = 0;
     UnderRPMCount = 0;
@@ -42,6 +46,9 @@ void UFishingReelStateComponent::EnterState()
     // ステート開始時にリール状態を初期化
     bIsCompleted = false;
     ResetRevolutionCount();
+    // 2026.12.01 Lee startーーー ステート開始時は未入力へ戻す（前回の練習の入力時刻を持ち越さない） ーーー
+    LastInputGameTime = 0.0;
+    // 2026.12.01 Lee endーーー
 
     // 残り運動時間をGameModeの現在レベルから設定する（時間ベース完了へ移行）
     RemainingExerciseSeconds = 20.0f;
@@ -90,13 +97,22 @@ void UFishingReelStateComponent::UpdateState(float DeltaTime)
         return;
     }
 
-    // 残り運動時間を減算し、0以下になったら時間ベースで成功として完了する
-    RemainingExerciseSeconds -= DeltaTime;
-    if (RemainingExerciseSeconds <= 0.0f) {
-        RemainingExerciseSeconds = 0.0f;
-        bIsCompleted = true;
-        OnFishingStateCompleted.Broadcast(true);
+    // 2026.11.30 Lee startーーー チュートリアル練習モードは計時と時間完了だけ停止 ーーー
+    // 上の停止検知（停止=失敗）と RPM 判定・通知（CalculateRPM / ProcessDeviceCycle）は本編どおり。
+    // 時間での成功完了を行わない分、成否はチュートリアル側が主導する
+    if (!bTutorialPractice)
+    {
+    // 2026.11.30 Lee endーーー
+        // 残り運動時間を減算し、0以下になったら時間ベースで成功として完了する
+        RemainingExerciseSeconds -= DeltaTime;
+        if (RemainingExerciseSeconds <= 0.0f) {
+            RemainingExerciseSeconds = 0.0f;
+            bIsCompleted = true;
+            OnFishingStateCompleted.Broadcast(true);
+        }
+    // 2026.11.30 Lee startーーー
     }
+    // 2026.11.30 Lee endーーー
 }
 
 void UFishingReelStateComponent::ExitState()
@@ -172,6 +188,17 @@ void UFishingReelStateComponent::ApplyRotationLoadLevel(int32 LoadLevel)
 
 void UFishingReelStateComponent::SimulateReelByStick(FVector2D StickInput)
 {
+    // 2026.11.30 Lee startーーー チュートリアル世界ではスティック入力を受理しない ーーー
+    // BP_XRPawn は AVRPawn::InjectReelStickInput を経由せず本関数を直接呼ぶため、実入口側で遮断する。
+    // BP イベントと模擬自転車（仮想角度 θ 経由）の両方を止める。
+    // 実機自転車の経路（BicycleBridge → ProcessDeviceCycle）は本関数を経由しないため影響しない
+    if (const UWorld* World = GetWorld()) {
+        if (World->GetAuthGameMode<AFishingTutorialGameMode>() != nullptr) {
+            return;
+        }
+    }
+    // 2026.11.30 Lee endーーー
+
     // 2026.08.20 Lee startーーーーーーーーーーーーーーーーーーーーーーーーーーーー
     // 入力到達診断ログ（ガードの前に置く。1 秒に 1 回のみ出力）。
     // このログが出ない＝BP の入力イベントから本関数が呼ばれていない（入力バインド断絶）。
@@ -230,6 +257,18 @@ void UFishingReelStateComponent::SimulateReelByStick(FVector2D StickInput)
 
 void UFishingReelStateComponent::SimulateReelByWheel()
 {
+    // 2026.11.30 Lee startーーー チュートリアル世界はデスクトップ練習モードのときだけ受理 ーーー
+    // BP_XRPawn は AVRPawn::InjectReelWheelInput を経由せず本関数を直接呼ぶため、実入口側で判定する。
+    // TutorialDesktop=1（デスクトップ練習）のときだけホイール入力を通し、VR 実機モードでは無視する
+    if (const UWorld* World = GetWorld()) {
+        if (const AFishingTutorialGameMode* TutorialGameMode = World->GetAuthGameMode<AFishingTutorialGameMode>()) {
+            if (!TutorialGameMode->IsDesktopInput()) {
+                return;
+            }
+        }
+    }
+    // 2026.11.30 Lee endーーー
+
     // 2026.08.20 Lee startーーーーーーーーーーーーーーーーーーーーーーーーーーーー
     // 入力到達診断ログ（ガードの前に置く。Stick 版と同様に 1 秒に 1 回のみ出力）。
     static double LastWheelLogTime = 0.0;
@@ -268,6 +307,10 @@ bool UFishingReelStateComponent::ProcessDeviceCycle(bool bForwardCycle, float Cy
     if (!bForwardCycle) {
         return true;
     }
+
+    // 2026.12.01 Lee startーーー 前方向の周期を回転入力として記録する（チュートリアルの停止提示用。判定には使わない） ーーー
+    LastInputGameTime = EventGameTimeSec;
+    // 2026.12.01 Lee endーーー
 
     // 2026.10.29 Lee(7) startーーーーーーーーーーーーーーーーーーーーーーーーーーー
     // --- 停止検知の先典（積压イベントによる失敗の复活防止） ---
@@ -353,6 +396,11 @@ void UFishingReelStateComponent::CalculateRPM(float DeltaAngle, float MaxAllowed
     const float SafeJudgeIntervalRad = FMath::Max(JudgeIntervalRad, 0.01f);
 
     const double CurrentTime = World->GetTimeSeconds();
+
+    // 2026.12.01 Lee startーーー 回転入力の時刻を記録する（チュートリアルの停止提示用。判定には使わない） ーーー
+    // 完了済みの入力は関数冒頭で弾かれているため、ここへ来た入力はすべて有効な前方向の回転
+    LastInputGameTime = CurrentTime;
+    // 2026.12.01 Lee endーーー
 
     // 最初の回転入力時に計測開始時間を記録
     if (!bIsMeasuringRotation) {
