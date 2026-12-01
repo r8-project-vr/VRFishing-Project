@@ -48,6 +48,27 @@ public:
 	virtual bool IsTimeCountingState() const override;
 	// 2026.09.08 谷村 endーーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 
+	// 2026.11.30 Lee startーーー チュートリアル練習モード（ネイティブ専用 API） ーーー
+	/**
+	 * @brief チュートリアル練習モードへ切替する（C++ 専用。チュートリアル GameMode 側から設定する）。
+	 * @param bInTutorialPractice true＝運動時間の減算と 0 到達の成功完了を停止する。
+	 *        矢印ガイド・スコア・往復カウントの運動更新と過速/過遅の失敗検知は本編どおり動かす。
+	 *        成否の主導はチュートリアル側が担う
+	 * @note 既定は false（本編と同一挙動）。本編レベルでは呼ばないこと
+	 */
+	void SetTutorialPractice(bool bInTutorialPractice) { bTutorialPractice = bInTutorialPractice; }
+	// 2026.11.30 Lee endーーー
+
+	// 2026.12.01 Lee startーーー チュートリアル練習の案内固定（ネイティブ専用 API） ーーー
+	/**
+	 * @brief チュートリアル練習で往復達成後に矢印ガイドをその位置で止める（C++ 専用）。
+	 * @param bInTutorialGuideHeld true＝矢印・スコア・失敗検知の更新を止めて現在の表示を保つ
+	 * @note 通過後の 1 秒提示の間に矢印が再び動き出さないためにチュートリアル GameMode が使う。
+	 *       練習モード（SetTutorialPractice）と対で使う。既定は false
+	 */
+	void SetTutorialGuideHeld(bool bInTutorialGuideHeld) { bTutorialGuideHeld = bInTutorialGuideHeld; }
+	// 2026.12.01 Lee endーーー
+
 	// ==================== 矢印ガイドの共有更新 ====================
 
 	/**
@@ -164,6 +185,15 @@ public:
 private:
 	/** @brief 手部運動センサへの参照（EnterState で所有者から取得） */
 	TWeakObjectPtr<UHandHeightDetectorComponent> Detector;
+
+	// 2026.11.30 Lee startーーー
+	/** @brief チュートリアル練習モード（true の間は計時減算・時間完了だけを停止。既定 false＝本編どおり） */
+	bool bTutorialPractice = false;
+	// 2026.11.30 Lee endーーー
+	// 2026.12.01 Lee startーーー
+	/** @brief チュートリアル練習で案内を止めているか（true の間は矢印・スコア・失敗検知を更新しない。既定 false） */
+	bool bTutorialGuideHeld = false;
+	// 2026.12.01 Lee endーーー
 
 	/** 手が現在「上位置」に達しているかのフラグ */
 	bool bIsHandAtTop = false;

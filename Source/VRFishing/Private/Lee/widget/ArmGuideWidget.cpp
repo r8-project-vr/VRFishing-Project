@@ -428,6 +428,13 @@ void UArmGuideWidget::BuildWidgetTree()
 
 	// パネル全体は入力を透過させる（判定系・レーザー操作に触れない純表示のため）
 	SetVisibility(ESlateVisibility::Collapsed);
+
+	// 2026.12.01 Lee startーーー 埋め込み指定が先に来ていた場合は構築後に反映する ーーー
+	if (bEmbedded)
+	{
+		ApplyEmbeddedLayoutToTree();
+	}
+	// 2026.12.01 Lee endーーー
 }
 
 void UArmGuideWidget::ApplyArmImageSlot(UImage* ArmImage, int32 ZOrder)
@@ -520,3 +527,83 @@ void UArmGuideWidget::ApplyTextIfChanged(UTextBlock* Text, const FText& NewText,
 	}
 }
 // 2026.10.21 Lee endーーー
+
+// 2026.12.01 Lee startーーー 親 Widget への埋め込み（チュートリアルパネル用） ーーー
+void UArmGuideWidget::ApplyEmbeddedLayout(const FArmGuideEmbeddedLayout& InLayout)
+{
+	EmbeddedLayout = InLayout;
+	bEmbedded = true;
+
+	// 腕 2 枚の寸法・配置の元になる設定値を上書きする（ApplyArmImageSlot が参照する）
+	ArmDisplayHeight = FMath::Max(InLayout.ArmDisplayHeight, 1.0f);
+	ArmPivotPosition = InLayout.ArmPivotPosition;
+
+	// WidgetTree が未構築のときは触れない（BuildWidgetTree の末尾で反映される）
+	if (PanelBorder)
+	{
+		ApplyEmbeddedLayoutToTree();
+	}
+}
+
+bool UArmGuideWidget::ComputeArmTipLocalPosition(float Percent, FVector2D& OutPosition) const
+{
+	FVector2D Pivot = FVector2D::ZeroVector;
+	float Radius = 0.0f;
+	float StartAngleDeg = 0.0f;
+	float EndAngleDeg = 0.0f;
+	if (!GetArmSweep(Pivot, Radius, StartAngleDeg, EndAngleDeg))
+	{
+		return false;
+	}
+
+	// 角度は本編と同一写像（ComputeArmAngleDeg）。描画角は時計回り正のため方向は (sin, -cos)
+	const float AngleRad = FMath::DegreesToRadians(ComputeArmAngleDeg(Percent));
+	OutPosition = Pivot + FVector2D(FMath::Sin(AngleRad), -FMath::Cos(AngleRad)) * Radius;
+	return true;
+}
+
+bool UArmGuideWidget::GetArmSweep(FVector2D& OutPivot, float& OutRadius, float& OutStartAngleDeg, float& OutEndAngleDeg) const
+{
+	if (!SolidArmImage || ArmDisplayHeight <= 0.0f)
+	{
+		return false;
+	}
+
+	OutPivot = ArmPivotPosition;
+	// 回転軸から手先（原図の上端）までの距離。pivot の U 方向のずれは腕幅の 3% 程度で無視できるため V のみ使う
+	OutRadius = ArmPivotUV.Y * ArmDisplayHeight;
+	OutStartAngleDeg = ArmAngleAtZeroPercent;
+	OutEndAngleDeg = ArmAngleAtOnePercent;
+	return true;
+}
+
+void UArmGuideWidget::ApplyEmbeddedLayoutToTree()
+{
+	if (!PanelBorder || !GuideCanvas || !PromptBox || !SolidArmImage || !DashedArmImage)
+	{
+		return;
+	}
+
+	// パネルを親 Widget の全面へ広げる（余白 0・アライメントなしで座標系を親に揃える）
+	if (UCanvasPanelSlot* PanelSlot = Cast<UCanvasPanelSlot>(PanelBorder->Slot))
+	{
+		PanelSlot->SetAnchors(FAnchors(0.0f, 0.0f, 1.0f, 1.0f));
+		PanelSlot->SetAlignment(FVector2D(0.0f, 0.0f));
+		PanelSlot->SetOffsets(FMargin(0.0f));
+		PanelSlot->SetZOrder(0);
+	}
+
+	// 背景を描かず余白もなくす（親 Widget のローカル座標をそのまま使う）
+	FSlateBrush NoDrawBrush;
+	NoDrawBrush.DrawAs = ESlateBrushDrawType::NoDrawType;
+	PanelBorder->SetBrush(NoDrawBrush);
+	PanelBorder->SetPadding(FMargin(0.0f));
+
+	// 文案エリア（矢印・文案・残り時間）は親 Widget が持つため畳む
+	PromptBox->SetVisibility(ESlateVisibility::Collapsed);
+
+	// 腕 2 枚を新しい寸法・位置へ再配置する（同寸・同 pivot で重ねる規則は本編どおり）
+	ApplyArmImageSlot(DashedArmImage, 0);
+	ApplyArmImageSlot(SolidArmImage, 1);
+}
+// 2026.12.01 Lee endーーー

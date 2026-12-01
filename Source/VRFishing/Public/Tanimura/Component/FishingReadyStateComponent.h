@@ -31,6 +31,20 @@ public:
     virtual FString GetStateDisplayName() const override; // ステートの表示名（ログ・UI表示用）
     // 2026.08.05 Lee endーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 
+    // 2026.12.01 Lee startーーー チュートリアル表示用の読み取り専用インターフェース ーーー
+    /**
+     * @brief 現在の「下ろしている」累積秒と、完了に必要な秒を返す（C++ 専用・読み取りのみ）。
+     * @param OutElapsedSeconds 条件を満たしている累積時間 [秒]（条件が切れると本編の規則どおり 0 に戻る）
+     * @param OutRequiredSeconds 完了に必要な保持時間 [秒]（RequiredWaitTime の現在値）
+     * @note チュートリアルが残り時間の表示を本編と同じ計時で組み立てるために使う。判定・計時は本編どおり
+     */
+    void GetWaitProgress(float& OutElapsedSeconds, float& OutRequiredSeconds) const
+    {
+        OutElapsedSeconds = CurrentWaitTime;
+        OutRequiredSeconds = RequiredWaitTime;
+    }
+    // 2026.12.01 Lee endーーーーーーーーーーーーーーーーーーーーーーーーーーーー
+
 protected:
     // 右手の現在位置を取得
     UFUNCTION(BlueprintCallable, Category = "Fishing|Ready")

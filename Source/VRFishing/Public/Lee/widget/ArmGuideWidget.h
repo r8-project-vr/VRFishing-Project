@@ -15,6 +15,21 @@ class UTextBlock;
 class UTexture2D;
 class UVerticalBox;
 
+// 2026.12.01 Lee startーーー 親 Widget へ埋め込むためのレイアウト指定 ーーー
+/**
+ * @brief 他の Widget（チュートリアルパネルなど）へ腕ガイドを埋め込むときのレイアウト指定。
+ * @note すべて設計 px。呼び出し側が画面倍率を掛けた値を渡すこと（本 Widget は倍率を知らない）。
+ */
+struct FArmGuideEmbeddedLayout
+{
+	/** @brief 腕の表示高さ [px]。幅は原図の縦横比から自動算出する */
+	float ArmDisplayHeight = 162.0f;
+
+	/** @brief 回転軸（pivot）を置く位置。埋め込み先 Widget のローカル座標（左上基準） */
+	FVector2D ArmPivotPosition = FVector2D(0.0f, 0.0f);
+};
+// 2026.12.01 Lee endーーー
+
 /**
  * @brief 原図手臂 UI の表示モード（釣りフェーズとの対応は FishFightMeterWidget 側で解決する）。
  */
@@ -138,6 +153,36 @@ public:
 	 *       BP からの呼び出しを想定しないため UFUNCTION にはしない。
 	 */
 	void ApplyDesignerTemplate(const UBorder* PreviewPanel, const UTextBlock* PreviewText);
+
+	// 2026.12.01 Lee startーーー 親 Widget への埋め込み（チュートリアルパネル用） ーーー
+	/**
+	 * @brief 親 Widget の全面へ埋め込むレイアウトを適用する（純表示。本編 HUD からは呼ばない）。
+	 * @param InLayout 腕の表示高さと回転軸位置（親 Widget のローカル座標）
+	 * @note パネル背景を描かなくし、文案エリア（矢印・文案・残り時間）を畳んで腕 2 枚だけにする。
+	 *       WidgetTree 未構築のときは値を覚えるだけでは構築後に BuildWidgetTree が反映する
+	 *       （CreateWidget 直後でも追加順でも同じ結果になる）。腕の角度写像・pivot UV は本編と同一
+	 */
+	void ApplyEmbeddedLayout(const FArmGuideEmbeddedLayout& InLayout);
+
+	/**
+	 * @brief 手先（原図の上端中心）のローカル座標を手高割合から求める（読み取りのみ）。
+	 * @param Percent 手高割合（0.0=最下端 〜 1.0=最上端）
+	 * @param OutPosition 手先のローカル座標。失敗時は変化しない
+	 * @return 計算できたら true（腕が未構築・表示高さが 0 以下のときは false）
+	 * @note 親 Widget が目標マーカーや目標線を腕の先端へ揃えるときに使う。角度は ComputeArmAngleDeg と同一写像
+	 */
+	bool ComputeArmTipLocalPosition(float Percent, FVector2D& OutPosition) const;
+
+	/**
+	 * @brief 手先が掃引する弧のパラメータを返す（読み取りのみ）。
+	 * @param OutPivot 回転軸のローカル座標
+	 * @param OutRadius 回転軸から手先までの距離 [px]
+	 * @param OutStartAngleDeg 手高 0% の描画角（度・0=真上・時計回り正）
+	 * @param OutEndAngleDeg 手高 100% の描画角
+	 * @return 取得できたら true（腕が未構築・表示高さが 0 以下のときは false）
+	 */
+	bool GetArmSweep(FVector2D& OutPivot, float& OutRadius, float& OutStartAngleDeg, float& OutEndAngleDeg) const;
+	// 2026.12.01 Lee endーーー
 
 protected:
 	// ==================== 表示設定 ====================
@@ -288,6 +333,17 @@ private:
 	 * @param bVisible 可視化するか（false で Collapsed）
 	 */
 	void ApplyTextIfChanged(UTextBlock* Text, const FText& NewText, bool bVisible);
+
+	// 2026.12.01 Lee startーーー 埋め込みレイアウトの内部処理 ーーー
+	/** @brief 覚えている埋め込みレイアウトを構築済み WidgetTree へ反映する（パネル全面化・文案畳み・腕 2 枚の再配置） */
+	void ApplyEmbeddedLayoutToTree();
+
+	/** @brief 埋め込みレイアウト適用済みか（BuildWidgetTree の末尾で判定する） */
+	bool bEmbedded = false;
+
+	/** @brief 埋め込みレイアウト（ApplyEmbeddedLayout で受けた値） */
+	FArmGuideEmbeddedLayout EmbeddedLayout;
+	// 2026.12.01 Lee endーーー
 
 	// ==================== 自己構築ウィジェット参照 ====================
 

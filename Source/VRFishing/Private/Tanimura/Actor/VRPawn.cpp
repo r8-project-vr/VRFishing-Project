@@ -16,6 +16,9 @@
 #include "Engine/Engine.h"
 // 2026.09.01 Lee startーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 #include "Lee/component/FishingRodVisualizerComponent.h"
+// 2026.11.30 Lee startーーー チュートリアル世界判定（GameMode の型で見る） ーーー
+#include "Lee/Actor/FishingTutorialGameMode.h"
+// 2026.11.30 Lee endーーー
 // 2026.09.01 Lee endーーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 
 AVRPawn::AVRPawn()
@@ -49,6 +52,16 @@ AVRPawn::AVRPawn()
 void AVRPawn::BeginPlay()
 {
     Super::BeginPlay();
+
+    // 2026.11.30 Lee startーーー チュートリアル世界では正式の自動推進を行わない ーーー
+    // 完了デリゲートの束縛と Ready への初期遷移を跳ばす（遷移はチュートリアル GameMode 側が主導する）。
+    // Super::BeginPlay() 内で Blueprint(BP_XRPawn) 側の BeginPlay は通常どおり実行されるため、
+    // 資産側の初期化は保持される。デバッグ表示用の OnFishingStateChanged 購読は第2段で削除した
+    // （切替はチュートリアル GameMode が自前で観察するため不要。正式レベルの購読は無変更）
+    if (AFishingTutorialGameMode::IsTutorialWorld(GetWorld())) {
+        return;
+    }
+    // 2026.11.30 Lee endーーー
 
     // ステート変更イベントをバインド（初期ステート設定より前に登録する必要があります）
     if (StateManagerComponent) {
@@ -93,6 +106,11 @@ void AVRPawn::BeginPlay()
 
 void AVRPawn::InjectReelStickInput(FVector2D StickInput)
 {
+    // 2026.11.30 Lee startーーー チュートリアル入力ゲートを Reel 実入口側へ移設（本関数は正式どおり） ーーー
+    // BP_XRPawn が ReelState の SimulateReelByStick を直接呼ぶため、チュートリアルの遮断は
+    // FishingReelStateComponent.cpp 側へ置く。本関数は通常レベルの正式経路そのまま
+    // 2026.11.30 Lee endーーー
+
     // 現在のステートがリールステートである場合のみ入力を処理
     if (ReelStateComponent && ReelStateComponent->IsActive()) {
         ReelStateComponent->SimulateReelByStick(StickInput);
@@ -101,6 +119,11 @@ void AVRPawn::InjectReelStickInput(FVector2D StickInput)
 
 void AVRPawn::InjectReelWheelInput()
 {
+    // 2026.11.30 Lee startーーー チュートリアル入力ゲートを Reel 実入口側へ移設（本関数は正式どおり） ーーー
+    // チュートリアル世界のホイール可否（TutorialDesktop=1 のみ許可）は
+    // FishingReelStateComponent.cpp の SimulateReelByWheel 冒頭で判定する
+    // 2026.11.30 Lee endーーー
+
     // 現在のステートがリールステートである場合のみ入力を処理
     if (ReelStateComponent && ReelStateComponent->IsActive()) {
         ReelStateComponent->SimulateReelByWheel();

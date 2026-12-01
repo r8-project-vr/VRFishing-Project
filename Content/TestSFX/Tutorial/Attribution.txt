@@ -1,0 +1,20 @@
+Tutorial Audio Credits
+
+"Ice Cream" by Scott Buckley is licensed under CC BY 4.0.
+Original track: https://www.scottbuckley.com.au/library/ice-cream/
+License: https://creativecommons.org/licenses/by/4.0/
+Modifications: Trimmed silence from the start and end and added a one-second crossfade for looping.
+
+All four sound effects are available under CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/
+
+SE_Tutorial_ArmCue — UI Bubble Pop by Qvantor
+https://freesound.org/people/Qvantor/sounds/878245/
+
+SE_Tutorial_TooSlow — Rubber Squeak by Mildly Useless
+https://mildlyuseless.com/res/cartoon-squeak-toy
+
+SE_Tutorial_TooFast — Wobble Drop by Mildly Useless
+https://mildlyuseless.com/res/cartoon-wobble-drop
+
+SE_Tutorial_Passed — UI Toast Notification by Qvantor
+https://freesound.org/people/Qvantor/sounds/878254/

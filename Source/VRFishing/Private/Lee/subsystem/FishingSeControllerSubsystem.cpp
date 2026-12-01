@@ -13,6 +13,9 @@
 #include "Tanimura/Component/FishingResultStateComponent.h"
 #include "Tanimura/Component/FishingStateComponentBase.h"
 #include "Tanimura/Component/FishingStateManagerComponent.h"
+// 2026.11.30 Lee startーーー チュートリアル世界判定 ーーー
+#include "Lee/Actor/FishingTutorialGameMode.h"
+// 2026.11.30 Lee endーーー
 #include "VRFishingLog.h"
 
 namespace
@@ -72,6 +75,16 @@ void UFishingSeControllerSubsystem::RefreshWorldWatch()
 	{
 		return;
 	}
+
+	// 2026.11.30 Lee startーーー チュートリアル世界では監視ごと停止する ーーー
+	// 本編 Pawn・メニュー・魚・RPM の購読を行わない＝フェーズ切替音・完了音・魚音・RPM 判定音の
+	// すべてが鳴らない（チュートリアル用の音は今後のタスクで別経路にする）。Tick 側の
+	// UpdateFishVoices は魚エントリが空のため自然に無音のまま
+	if (AFishingTutorialGameMode::IsTutorialWorld(World))
+	{
+		return;
+	}
+	// 2026.11.30 Lee endーーー
 
 	// --- Pawn 走査: StateManager（本編）／MenuNavigator（タイトル・リザルト）を探索して購読する ---
 	for (TActorIterator<APawn> It(World); It; ++It)

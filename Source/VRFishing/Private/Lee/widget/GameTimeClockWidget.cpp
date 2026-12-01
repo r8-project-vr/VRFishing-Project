@@ -2,6 +2,9 @@
 
 #include "Lee/widget/GameTimeClockWidget.h"
 #include "Tanimura/FishingGameModeBase.h"
+// 2026.11.30 Lee startーーー チュートリアル世界判定 ーーー
+#include "Lee/Actor/FishingTutorialGameMode.h"
+// 2026.11.30 Lee endーーー
 #include "Components/Image.h"
 #include "Components/TextBlock.h"
 #include "Engine/World.h"
@@ -35,6 +38,15 @@ UGameTimeClockWidget::UGameTimeClockWidget(const FObjectInitializer& ObjectIniti
 void UGameTimeClockWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+
+	// 2026.11.30 Lee startーーー チュートリアル世界では本編の総制限時間リングを出さない ーーー
+	// 折りたたむと自前描画（NativePaint）と Tick が走らなくなるため、以後の表示経路も存在しない
+	//（チュートリアル側の進行表示に委ねる）
+	if (AFishingTutorialGameMode::IsTutorialWorld(GetWorld()))
+	{
+		SetVisibility(ESlateVisibility::Collapsed);
+	}
+	// 2026.11.30 Lee endーーー
 }
 
 /** @brief 毎フレーム処理。時間の定期取得 → 弧の長さの平滑追従 → 前景弧の再構築 → 中心テキスト → トラック円キャッシュ更新 */
