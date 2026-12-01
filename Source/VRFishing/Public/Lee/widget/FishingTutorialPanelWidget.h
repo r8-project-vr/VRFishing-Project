@@ -135,7 +135,8 @@ private:
  *
  *       表示の指定はすべて GameMode が「状態が変わったとき」だけ行う。カードの出現アニメと円点の
  *       散開は AdvanceAnimation で GameMode の Tick から進める（世界空間 Widget の Slate Tick に
- *       依存しない。Slate 側の Tick は描画寸法の変化検出だけに使う）。
+ *       依存しない）。Slate 側の Tick（NativeTick）は描画寸法の変化検出と、方向矢印バッジの軽押し
+ *       （出て戻るだけの短い動き。2026-12-01 追加）を進めるだけに使う。
  *
  *       寸法・配色・文字サイズ・アニメ時間は設計寸法 1280x720 基準の Blueprint 既定値で、実際の描画
  *       寸法に合わせて等倍率で拡縮する。調整は子 Blueprint の Class Defaults で行い、その子を
@@ -154,7 +155,7 @@ protected:
 	/** @brief 初期化。WidgetTree を自己構築し、設計寸法で初期レイアウトを決める */
 	virtual void NativeOnInitialized() override;
 
-	/** @brief 毎フレーム処理。描画寸法の変化だけを見てレイアウトをやり直す（アニメはここでは進めない） */
+	/** @brief 毎フレーム処理。描画寸法の変化を見てレイアウトをやり直し、方向矢印バッジの軽押しを進める（カードと円点のアニメはここでは進めない） */
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
 public:
@@ -197,6 +198,18 @@ public:
 	 * @param bInPointUp true=上向き／false=下向き
 	 */
 	void SetDirectionArrow(bool bInShow, bool bInPointUp);
+
+	/**
+	 * @brief 方向矢印バッジ（円と矢印）を案内の動く向きへ一度だけ軽く押して元へ戻す（2026-12-01 追加）。
+	 * @param bInUpward true=上へ押す（矢印が上へ動いている間）／false=下へ押す
+	 * @note 上下練習で手が矢印（破線）に遅れている・先に行っている状態に入った（または入れ替わった）瞬間に
+	 *       GameMode が呼ぶ。動きは描画上の平行移動だけのため、バッジの基準位置と円・矢印の中心は変わらない。
+	 *       動いている最中に呼ばれたら最初からやり直す。量と秒数は GuideNudgePixels／GuideNudgeSeconds で調整する
+	 */
+	void PlayGuideNudge(bool bInUpward);
+
+	/** @brief 軽押しを中断して方向矢印バッジをすぐ元位置へ戻す（位置関係が揃った・待ち状態・サンプル途切れ・待機・通過・段の切替。動いていない間は何もしない） */
+	void CancelGuideNudge();
 
 	/**
 	 * @brief 回転計の針を見本の値へ動かす（実 RPM より優先）。
@@ -313,6 +326,12 @@ protected:
 
 	/** @brief 円点の散開を開始する */
 	void TriggerDotBurst();
+
+	/** @brief 方向矢印バッジの軽押しを 1 フレーム分だけ進める（NativeTick から呼ぶ。戻り切ったら自動で止まる） */
+	void UpdateGuideNudge(float InDeltaTime);
+
+	/** @brief 軽押しの現在の量 [px] を円と矢印へ同じ値で掛ける（前回と同じ値なら何もしない） */
+	void ApplyGuideNudgeOffset(float InPixels);
 
 	// ==================== 自己構築ウィジェット参照 ====================
 
@@ -616,6 +635,14 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tutorial|Motion", meta = (ClampMin = "0.0"))
 	float DotBurstDistance = 60.0f;
 
+	/** @brief 方向矢印バッジ（円と矢印）を案内の動く向きへ軽く押す量 [px]（設計寸法基準。2026-12-01 追加） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tutorial|Motion", meta = (ClampMin = "0.0"))
+	float GuideNudgePixels = 24.0f;
+
+	/** @brief 軽押しが出てから元へ戻るまでの秒数（前半で押し出し、後半で戻る。2026-12-01 追加） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tutorial|Motion", meta = (ClampMin = "0.01"))
+	float GuideNudgeSeconds = 0.32f;
+
 	// ==================== 配色（線形色） ====================
 
 	/** @brief 外枠の背景色 */
@@ -867,6 +894,15 @@ protected:
 
 	/** @brief 円点の散開開始から経過した秒数（負なら散開していない） */
 	float DotBurstAge = -1.0f;
+
+	/** @brief 方向矢印バッジの軽押しの開始から経過した秒数（負なら動いていない。2026-12-01 追加） */
+	float GuideNudgeAge = -1.0f;
+
+	/** @brief 軽押しの向き（true=上へ。矢印が上へ動いている間） */
+	bool bGuideNudgeUpward = true;
+
+	/** @brief 円と矢印へ前回掛けた軽押しの量 [px]（同じ値の再設定を避ける） */
+	float GuideNudgeOffsetPixels = 0.0f;
 
 	/** @brief 目標線を表示中か */
 	bool bTargetLineVisible = false;

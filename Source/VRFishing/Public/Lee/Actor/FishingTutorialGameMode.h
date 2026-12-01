@@ -181,11 +181,11 @@ struct FTutorialPromptTexts
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tutorial|Texts|HandUpDown")
 	FText HandUpDownTitle;
 
-	/** @brief 見本の説明 */
+	/** @brief 見本の説明（破線＝矢印の動きに合わせる言い方。はせんに あわせて、てを あげて おろすよ。） */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tutorial|Texts|HandUpDown")
 	FText HandUpDownDemo;
 
-	/** @brief 練習の説明 */
+	/** @brief 練習の説明（はせんに あわせて、てを あげて おろそう。） */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tutorial|Texts|HandUpDown")
 	FText HandUpDownPractice;
 
@@ -193,11 +193,11 @@ struct FTutorialPromptTexts
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tutorial|Texts|HandUpDown")
 	FText HandUpDownStartLow;
 
-	/** @brief 上昇中の案内 */
+	/** @brief 上昇中の案内（はせんに あわせて、てを あげよう。） */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tutorial|Texts|HandUpDown")
 	FText HandUpDownRise;
 
-	/** @brief 下降中の案内 */
+	/** @brief 下降中の案内（はせんに あわせて、てを おろそう。） */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tutorial|Texts|HandUpDown")
 	FText HandUpDownLower;
 
@@ -209,11 +209,15 @@ struct FTutorialPromptTexts
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tutorial|Texts|HandUpDown")
 	FText HandUpDownLowerTarget;
 
-	/** @brief 矢印に遅れているとき */
+	/** @brief 矯正カードの見出し（矢印に遅れているとき・先に行っているときで共用。はせんに あわせよう。2026-12-01 追加） */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tutorial|Texts|HandUpDown")
+	FText HandUpDownMatchGuide;
+
+	/** @brief 矯正カードの説明文: 矢印（破線）に遅れているとき（すこし はやく てを うごかそう。） */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tutorial|Texts|HandUpDown")
 	FText HandUpDownBehindGuide;
 
-	/** @brief 矢印より先に行っているとき */
+	/** @brief 矯正カードの説明文: 矢印（破線）より先に行っているとき（すこし ゆっくり てを うごかそう。） */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tutorial|Texts|HandUpDown")
 	FText HandUpDownAheadOfGuide;
 
@@ -418,11 +422,28 @@ private:
 	/** @brief Ready 練習：正式の保持計時から残り秒のカードを出す */
 	void ObserveReadyPractice();
 
-	/** @brief 上下練習：矢印の折り返しを観察して往復達成を判定し、矢印との位置関係を更新する */
+	/**
+	 * @brief 上下練習：矢印の折り返しを観察して往復達成を判定し、矯正（カード）を決める。
+	 * @note 遅れ・先行の矯正だけは練習の最初の提示時間より早く出す（2026-12-01）。通常の案内と
+	 *       通過の切替は今までどおり PracticeCardHoldSeconds を満たしてから
+	 */
 	void ObserveHandUpDownPractice();
 
-	/** @brief 上下練習：移動中の手と矢印の位置関係（遅れ・先行）を更新し、状態が変わったときだけ矯正音を鳴らす */
+	/**
+	 * @brief 上下練習：移動中の手と矢印の位置関係（遅れ・先行）を更新する。
+	 * @param InArrowState 現在の矢印状態
+	 * @param InArrowPosition 現在の矢印位置
+	 * @param InHandPercent 現在の手の高さ
+	 * @note 状態が変わった瞬間だけ矯正音を鳴らし、矢印バッジを案内の動く向きへ一度だけ軽く押す。
+	 *       同じ状態が続いている間は繰り返さない。待ち状態・揃ったときは矯正を消す
+	 */
 	void UpdateGuideLag(EFishArrowState InArrowState, float InArrowPosition, float InHandPercent);
+
+	/** @brief 上下練習の矯正を消す。矢印との位置関係をなしに戻し、パネルの矢印バッジを軽押しの途中でも元位置へ戻す（2026-12-01 追加） */
+	void ClearGuideLag();
+
+	/** @brief 上下練習の矯正をカードへ出す（見出しは共用、説明文で遅れている／先に行っているを分ける。2026-12-01 追加） */
+	void PushHandUpDownCorrectionCard();
 
 	/** @brief リール練習：入力の有無・停止・逆回転を観察し、速度の分類と合わせてカードを 1 箇所で決める */
 	void ObserveReelPractice();
@@ -732,7 +753,7 @@ private:
 
 	// ==================== 進行パラメータ ====================
 
-	/** @brief 「きみの ばん」のカードを最短で表示する秒数（素早く正解してもこの時間は提示を保ち、満たしてから次の段へ切替える。2026-12-01 に 1.2→3.0 へ延長） */
+	/** @brief 「きみの ばん」のカードを最短で表示する秒数（素早く正解してもこの時間は提示を保ち、満たしてから次の段へ切替える。2026-12-01 に 1.2→3.0 へ延長）。上下練習の遅れ・先行の矯正だけはこの時間より早く出す（2026-12-01） */
 	UPROPERTY(EditDefaultsOnly, Category = "Tutorial|Progress", meta = (ClampMin = "0.0"))
 	float PracticeCardHoldSeconds = 3.0f;
 

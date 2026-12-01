@@ -152,16 +152,19 @@ FTutorialPromptTexts::FTutorialPromptTexts()
 	ReadyHoldInterrupted   = NSLOCTEXT("VRFishingTutorial", "Ready.HoldInterrupted", "もういちど、せんの したまで おろそう。");
 	ReadyNext              = NSLOCTEXT("VRFishingTutorial", "Ready.Next", "つぎは てを あげたり おろしたり するよ。");
 
+	// 上下運動の通常の案内は、動く目標（破線＝矢印）に合わせる言い方「はせんに あわせて」で統一する。
+	// 矯正は 2 行のカード 1 枚で、見出しを共用して説明文で速さの方向を伝える（2026-12-01 変更）
 	HandUpDownTitle        = NSLOCTEXT("VRFishingTutorial", "HandUpDown.Title", "ての あげさげ");
-	HandUpDownDemo         = NSLOCTEXT("VRFishingTutorial", "HandUpDown.Demo", "やじるしに あわせて、てを あげて おろすよ。");
-	HandUpDownPractice     = NSLOCTEXT("VRFishingTutorial", "HandUpDown.Practice", "やじるしに あわせて、てを あげて おろそう。");
+	HandUpDownDemo         = NSLOCTEXT("VRFishingTutorial", "HandUpDown.Demo", "はせんに あわせて、てを あげて おろすよ。");
+	HandUpDownPractice     = NSLOCTEXT("VRFishingTutorial", "HandUpDown.Practice", "はせんに あわせて、てを あげて おろそう。");
 	HandUpDownStartLow     = NSLOCTEXT("VRFishingTutorial", "HandUpDown.StartLow", "まずは てを したの めじるしまで おろそう。");
-	HandUpDownRise         = NSLOCTEXT("VRFishingTutorial", "HandUpDown.Rise", "やじるしに あわせて、てを あげよう。");
-	HandUpDownLower        = NSLOCTEXT("VRFishingTutorial", "HandUpDown.Lower", "こんどは、やじるしに あわせて、てを おろそう。");
+	HandUpDownRise         = NSLOCTEXT("VRFishingTutorial", "HandUpDown.Rise", "はせんに あわせて、てを あげよう。");
+	HandUpDownLower        = NSLOCTEXT("VRFishingTutorial", "HandUpDown.Lower", "こんどは、はせんに あわせて、てを おろそう。");
 	HandUpDownUpperTarget  = NSLOCTEXT("VRFishingTutorial", "HandUpDown.UpperTarget", "うえの めじるしまで あげよう。");
 	HandUpDownLowerTarget  = NSLOCTEXT("VRFishingTutorial", "HandUpDown.LowerTarget", "したの めじるしまで おろそう。");
-	HandUpDownBehindGuide  = NSLOCTEXT("VRFishingTutorial", "HandUpDown.BehindGuide", "やじるしに おいつこう。");
-	HandUpDownAheadOfGuide = NSLOCTEXT("VRFishingTutorial", "HandUpDown.AheadOfGuide", "すこし ゆっくり、やじるしに あわせよう。");
+	HandUpDownMatchGuide   = NSLOCTEXT("VRFishingTutorial", "HandUpDown.MatchGuide", "はせんに あわせよう");
+	HandUpDownBehindGuide  = NSLOCTEXT("VRFishingTutorial", "HandUpDown.BehindGuide", "すこし はやく てを うごかそう。");
+	HandUpDownAheadOfGuide = NSLOCTEXT("VRFishingTutorial", "HandUpDown.AheadOfGuide", "すこし ゆっくり てを うごかそう。");
 	HandUpDownNext         = NSLOCTEXT("VRFishingTutorial", "HandUpDown.Next", "つぎは ペダルを こぐよ。");
 
 	ReelTitle              = NSLOCTEXT("VRFishingTutorial", "Reel.Title", "ペダルを こごう");
@@ -522,6 +525,9 @@ void AFishingTutorialGameMode::BeginIntro(ETutorialSegment InSegment)
 		// 段の切替ではペダル機体の回転表示を必ず止めておく（リール段はこの直後に見本の入力が再び流れる）
 		PanelWidget->ResetPedalRotation();
 
+		// 矢印バッジの軽押しも段の切替で止めておく（見本と練習で同じバッジを使うため）
+		ClearGuideLag();
+
 		// 右肩のモードバッジは見本モードで出す（練習の開始で練習バッジへ切り替わり、通過で隠れる）
 		PanelWidget->SetModeBadge(true, true, Texts.DemoBadge);
 
@@ -818,7 +824,7 @@ void AFishingTutorialGameMode::ActivateSegmentState()
 	bReadyWasHolding = false;
 	bTopTurnPassed = false;
 	LastObservedArrowState = EFishArrowState::WaitingAtBottom;
-	GuideLag = ETutorialGuideLag::None;
+	ClearGuideLag();
 	ConsecutiveGoodRPM = 0;
 	LastObservedReelRPM = 0.0f;
 	bHasObservedReelRPM = false;
@@ -995,6 +1001,8 @@ bool AFishingTutorialGameMode::UpdateDeviceGate()
 			// 切断は保留中の通過より優先する（通過を無効にして状態を止める）
 			bSegmentPassedRequest = false;
 			bNeedRestartPractice = false;
+			// 上下練習の矯正（矢印との位置関係と矢印バッジの軽押し）も待機の間は残さない
+			ClearGuideLag();
 			// ペダル機体の回転表示も止める（待機を見かけ上動かし続けない）
 			if (PanelWidget)
 			{
@@ -1032,6 +1040,9 @@ void AFishingTutorialGameMode::PassSegment()
 	// 通過音は他の短音へ割り込んでよい（よろこびの演出として最優先）
 	PlayCue(PassedSound, true, PassedCueVolume);
 	PushCard(TEXT("Passed"), Texts.Passed, ResolveSegmentNextText(Texts, Segment), ETutorialPromptTone::Good, true);
+
+	// 通過したので上下練習の矯正（矢印バッジの軽押しを含む）はここで必ず消す
+	ClearGuideLag();
 
 	// 通過の提示の間はバッジを隠す（次の段の見本で再び出る。完成ページでも隠れたまま）
 	if (PanelWidget)
@@ -1118,7 +1129,7 @@ void AFishingTutorialGameMode::RestartTutorial()
 	bTopTurnPassed = false;
 	ConsecutiveGoodRPM = 0;
 	ReelClass = ETutorialReelClass::None;
-	GuideLag = ETutorialGuideLag::None;
+	ClearGuideLag();
 	LastCueStartPlatformSec = -1.0e9;
 
 	// 音も最初へ戻す（BGM を止めて鳴らし直す。短音は停止だけ）
@@ -1190,15 +1201,42 @@ void AFishingTutorialGameMode::ObserveHandUpDownPractice()
 		LastObservedArrowState = NowArrowState;
 	}
 
+	// --- 位置関係（遅れ・先行）の更新。練習の最初から即時に判定する ---
+	// 通過が決まった後とサンプルが途切れた間は位置の差を判定できないため、古い矯正（カードと軽押し）を払う
+	const bool bWasCorrecting = (GuideLag != ETutorialGuideLag::None);
 	if (bSegmentPassedRequest || !bHandValid)
 	{
+		ClearGuideLag();
+	}
+	else
+	{
+		UpdateGuideLag(NowArrowState, ArrowPosition, HandPercent);
+	}
+
+	// --- 通過が決まったら矯正は残さない（矢印は止まっているため位置の差はもう意味を持たない）。
+	//     矯正のカードが出ていたときだけ練習開始のカードへ戻す（直後に「できた」へ切替わる） ---
+	if (bSegmentPassedRequest)
+	{
+		if (bWasCorrecting)
+		{
+			PushCard(TEXT("Practice"), Texts.Practice, ResolvePracticeText(), ETutorialPromptTone::Practice);
+		}
 		return;
 	}
 
-	UpdateGuideLag(NowArrowState, ArrowPosition, HandPercent);
-
+	// --- 練習の最初の提示時間は「きみの ばん」を保ち、矯正のカードだけを即時に差し挟む ---
+	// （通過の切替は今までどおり PracticeCardHoldSeconds を満たしてから UpdateSegmentPractice で行う）
 	if (PhaseElapsedSeconds < PracticeCardHoldSeconds)
 	{
+		if (GuideLag != ETutorialGuideLag::None)
+		{
+			PushHandUpDownCorrectionCard();
+		}
+		else
+		{
+			// 矯正が払われたら練習開始のカードへ戻す（すでに同じカードの間は何も起こらない。円点の散開は再生しない）
+			PushCard(TEXT("Practice"), Texts.Practice, ResolvePracticeText(), ETutorialPromptTone::Practice);
+		}
 		return;
 	}
 
@@ -1226,13 +1264,11 @@ void AFishingTutorialGameMode::ObserveHandUpDownPractice()
 	switch (GuideLag)
 	{
 	case ETutorialGuideLag::Behind:
-		PushCard(TEXT("HandUpDownBehind"), Texts.HandUpDownBehindGuide, PracticeText, ETutorialPromptTone::Nudge);
-		break;
-
 	case ETutorialGuideLag::Ahead:
-		PushCard(TEXT("HandUpDownAhead"), Texts.HandUpDownAheadOfGuide, PracticeText, ETutorialPromptTone::Warn);
+		PushHandUpDownCorrectionCard();
 		break;
 
+	case ETutorialGuideLag::None:
 	default:
 		if (NowArrowState == EFishArrowState::MovingUp)
 		{
@@ -1246,13 +1282,34 @@ void AFishingTutorialGameMode::ObserveHandUpDownPractice()
 	}
 }
 
+void AFishingTutorialGameMode::ClearGuideLag()
+{
+	// 矢印との位置関係をなしに戻し、パネルの矢印バッジを軽押しの途中でもすぐ元位置へ戻す
+	GuideLag = ETutorialGuideLag::None;
+	if (PanelWidget)
+	{
+		PanelWidget->CancelGuideNudge();
+	}
+}
+
+void AFishingTutorialGameMode::PushHandUpDownCorrectionCard()
+{
+	// 遅れ・先行でカードの識別子を分ける（入れ替わったときは出現アニメを最初から再生する）。
+	// 見出しは「はせんに あわせよう」で共用し、説明文で速さの方向を伝える
+	const bool bBehind = (GuideLag == ETutorialGuideLag::Behind);
+	PushCard(bBehind ? TEXT("HandUpDownBehind") : TEXT("HandUpDownAhead"),
+		Texts.HandUpDownMatchGuide,
+		bBehind ? Texts.HandUpDownBehindGuide : Texts.HandUpDownAheadOfGuide,
+		bBehind ? ETutorialPromptTone::Nudge : ETutorialPromptTone::Warn);
+}
+
 void AFishingTutorialGameMode::UpdateGuideLag(EFishArrowState InArrowState, float InArrowPosition, float InHandPercent)
 {
 	const bool bMoving = (InArrowState == EFishArrowState::MovingUp || InArrowState == EFishArrowState::MovingDown);
 	if (!bMoving)
 	{
-		// 待ち状態では位置の差は意味を持たない（矢印が止まっているため）
-		GuideLag = ETutorialGuideLag::None;
+		// 待ち状態では位置の差は意味を持たない（矢印が止まっているため）。矯正と軽押しを残さない
+		ClearGuideLag();
 		return;
 	}
 
@@ -1302,18 +1359,26 @@ void AFishingTutorialGameMode::UpdateGuideLag(EFishArrowState InArrowState, floa
 		break;
 	}
 
-	// 状態が変わった瞬間だけ矯正音を鳴らす（最小間隔は PlayCue 側で持つ）
-	if (NewLag != GuideLag)
+	// 状態が変わった瞬間だけ矯正音と矢印バッジの軽押しを出す（最小間隔は PlayCue 側で持つ）。
+	// 同じ状態が続いている間は何もしない（持続的なずれで繰り返さない）
+	if (NewLag == GuideLag)
 	{
-		if (NewLag == ETutorialGuideLag::Behind)
-		{
-			PlayCue(TooSlowSound, false, CorrectionCueVolume);
-		}
-		else if (NewLag == ETutorialGuideLag::Ahead)
-		{
-			PlayCue(TooFastSound, false, CorrectionCueVolume);
-		}
-		GuideLag = NewLag;
+		return;
+	}
+
+	if (NewLag == ETutorialGuideLag::None)
+	{
+		// 揃った: 軽押しを止めて元位置へ戻す
+		ClearGuideLag();
+		return;
+	}
+
+	// 遅れ・先行へ入った（または入れ替わった）瞬間に 1 回だけ鳴らし、案内（矢印）の動く向きへ軽く押す
+	PlayCue(NewLag == ETutorialGuideLag::Behind ? TooSlowSound : TooFastSound, false, CorrectionCueVolume);
+	GuideLag = NewLag;
+	if (PanelWidget)
+	{
+		PanelWidget->PlayGuideNudge(InArrowState == EFishArrowState::MovingUp);
 	}
 }
 

@@ -293,6 +293,9 @@ void UFishingTutorialPanelWidget::NativeTick(const FGeometry& MyGeometry, float 
 	{
 		ApplyLayout(LocalSize);
 	}
+
+	// 方向矢印バッジの軽押しは出て戻るだけの短い動きのため、ここで毎フレーム進める
+	UpdateGuideNudge(InDeltaTime);
 }
 
 void UFishingTutorialPanelWidget::BuildWidgetTree()
@@ -1029,6 +1032,66 @@ void UFishingTutorialPanelWidget::SetDirectionArrow(bool bInShow, bool bInPointU
 	if (ArrowGlyph)
 	{
 		ArrowGlyph->SetPointUp(bInPointUp);
+	}
+}
+
+void UFishingTutorialPanelWidget::PlayGuideNudge(bool bInUpward)
+{
+	// 動いている最中に呼ばれたら最初からやり直す（遅れと先行が入れ替わったときは、もう一度押す）
+	bGuideNudgeUpward = bInUpward;
+	GuideNudgeAge = 0.0f;
+}
+
+void UFishingTutorialPanelWidget::CancelGuideNudge()
+{
+	GuideNudgeAge = -1.0f;
+	ApplyGuideNudgeOffset(0.0f);
+}
+
+void UFishingTutorialPanelWidget::UpdateGuideNudge(float InDeltaTime)
+{
+	if (GuideNudgeAge < 0.0f)
+	{
+		return;
+	}
+
+	// 1. 経過から山形の推移量を出す（前半で押し出し、後半で元へ戻る。両端の速度が 0 の滑らかな動き）
+	GuideNudgeAge += FMath::Max(InDeltaTime, 0.0f);
+	const float Duration = FMath::Max(GuideNudgeSeconds, 0.01f);
+	float Travel = 0.0f;
+	if (GuideNudgeAge < Duration)
+	{
+		const float T = GuideNudgeAge / Duration;
+		Travel = SmoothEase(T < 0.5f ? T * 2.0f : (1.0f - T) * 2.0f);
+	}
+	else
+	{
+		// 2. 戻り切ったら止める（以後は毎フレーム触らない）
+		GuideNudgeAge = -1.0f;
+	}
+
+	// 3. 設計寸法基準の量を適用倍率で換算して掛ける
+	ApplyGuideNudgeOffset(GuideNudgePixels * AppliedScale * Travel);
+}
+
+void UFishingTutorialPanelWidget::ApplyGuideNudgeOffset(float InPixels)
+{
+	if (FMath::IsNearlyEqual(InPixels, GuideNudgeOffsetPixels, 0.01f))
+	{
+		return;
+	}
+	GuideNudgeOffsetPixels = InPixels;
+
+	// 基準位置（スロット）は変えず、描画上の平行移動だけで円と矢印を同じ量だけ動かす。
+	// UMG の縦軸は上が負のため、上への押しは負の Y
+	const FVector2D Translation(0.0f, bGuideNudgeUpward ? -InPixels : InPixels);
+	if (ArrowBadge)
+	{
+		ArrowBadge->SetRenderTranslation(Translation);
+	}
+	if (ArrowGlyph)
+	{
+		ArrowGlyph->SetRenderTranslation(Translation);
 	}
 }
 
