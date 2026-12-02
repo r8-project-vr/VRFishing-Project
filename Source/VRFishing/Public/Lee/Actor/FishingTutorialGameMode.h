@@ -11,6 +11,7 @@
 #include "FishingTutorialGameMode.generated.h"
 
 class APlayerController;
+class AFishingTutorialPanelActor;
 class UAudioComponent;
 class UEnhancedInputComponent;
 class UFishingCatchingStateComponent;
@@ -502,7 +503,20 @@ private:
 
 	// ==================== パネル・音 ====================
 
-	/** @brief 世界空間パネルを所有確定直後のカメラの正面へ配置し、PanelWidgetClass から Widget を渡す */
+	/**
+	 * @brief レベルに置かれたチュートリアル パネル Actor の中から使う 1 つを選ぶ（2026-12-02 追加）。
+	 * @param InCameraLocation 基準になるカメラ位置（最近優先の距離判定に使う）
+	 * @return 選んだ Actor。候補が無ければ null（呼び出し側は従来のカメラ相対配置へ戻る）
+	 * @note 規則：bEnabledForTutorial が On のものだけを候補にする → PreferredPanelActorId が None でなければ
+	 *       同じ PanelId の 1 つ → どれも該当しなければカメラに最も近い 1 つ（同距離は名前順）。
+	 *       候補が 2 つ以上のときは全候補（名前・PanelId・位置・距離）と選択規則を Warning で 1 回出す
+	 */
+	AFishingTutorialPanelActor* FindLevelPanelActor(const FVector& InCameraLocation);
+
+	/**
+	 * @brief パネルを用意する。レベルに AFishingTutorialPanelActor があればそれ（Transform・描画寸法・明るさはレベルの値）へ
+	 *        PanelWidgetClass から生成した Widget を載せ、無ければ従来どおりカメラの正面へ配置する
+	 */
 	void SetupPanel(APlayerController* InPlayerController);
 
 	/** @brief BGM（ループ・低音量）と短音（同時に 1 本だけ）の 2D AudioComponent を用意して BGM を鳴らす */
@@ -744,6 +758,18 @@ private:
 	/** @brief パネルに載せるチュートリアル Widget のクラス。子 Blueprint の Class Defaults で見た目を調整したものへ差し替えられる */
 	UPROPERTY(EditDefaultsOnly, Category = "Tutorial|Panel")
 	TSubclassOf<UFishingTutorialPanelWidget> PanelWidgetClass = nullptr;
+
+	/** @brief レベルに置いた AFishingTutorialPanelActor を優先して使うか（2026-12-02 追加。false なら常に従来のカメラ相対配置） */
+	UPROPERTY(EditDefaultsOnly, Category = "Tutorial|Panel")
+	bool bPreferLevelPanelActor = true;
+
+	/** @brief レベルにパネル Actor が複数あるときに選ぶ相手の PanelId（None なら使える候補のうちカメラに最も近い 1 つ。Warning に全候補を出す） */
+	UPROPERTY(EditDefaultsOnly, Category = "Tutorial|Panel")
+	FName PreferredPanelActorId = NAME_None;
+
+	/** @brief 今回使ったレベル側のパネル Actor（EndPlay で Widget を外すため。null＝従来のカメラ相対配置） */
+	UPROPERTY(Transient)
+	TObjectPtr<AFishingTutorialPanelActor> LevelPanelActorRef = nullptr;
 
 	// ==================== 文案 ====================
 

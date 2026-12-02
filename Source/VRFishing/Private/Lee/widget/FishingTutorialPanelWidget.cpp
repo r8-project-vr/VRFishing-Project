@@ -10,10 +10,13 @@
 #include "Components/Image.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
+#include "Components/PanelWidget.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Containers/Ticker.h"
+#include "Engine/World.h"
 #include "Lee/widget/ArmGuideWidget.h"
 #include "Lee/widget/RpmGaugeWidget.h"
 #include "Lee/widget/TutorialPedalTrainerWidget.h"
@@ -273,25 +276,85 @@ void UFishingTutorialPanelWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 
-	if (!WidgetTree || RootCanvas)
+	if (!WidgetTree)
 	{
 		return;
 	}
 
+	if (WidgetTree->RootWidget)
+	{
+		// 子 Blueprint がデザイナーでルートを持つ：木は作り直さず、コントロール名で結び付ける
+		//（エディタの預覧インスタンスではここは呼ばれないため NativePreConstruct からも同じ確定を行う）
+		EnsureDesignerComponents();
+		return;
+	}
+
+	// ネイティブ回帰：従来どおり WidgetTree を自己構築する
 	BuildWidgetTree();
 	ApplyTextStyles();
 	ApplyLayout(DesignSize);
+}
+
+void UFishingTutorialPanelWidget::NativePreConstruct()
+{
+	Super::NativePreConstruct();
+
+	// エディタ（WBP デザイナー・レベルビューポート）では NativeOnInitialized が呼ばれないため、子 Blueprint の
+	// ルートがあり、かつネイティブ自己構築（RootCanvas 作り済み）でなければここで結び付ける。
+	// デザイナーが木を差し替えたあとの再構築でも、動的部品が木から外れていたら作り直す
+	const bool bHasBlueprintRoot = WidgetTree && WidgetTree->RootWidget;
+	const bool bNativeTreeBuilt = RootCanvas != nullptr;
+	if (bHasBlueprintRoot && (bDesignerLayout || !bNativeTreeBuilt) && (!bDesignerComponentsCreated || !AreDesignerComponentsAttached()))
+	{
+		bDesignerComponentsCreated = false;
+		EnsureDesignerComponents();
+	}
+
+#if WITH_EDITOR
+	if (IsEditorPreviewContext())
+	{
+		// 預覧サンプルは設計時間（IsDesignTime）のインスタンスにだけ出す。
+		// レベルビューポートでは Designing フラグが PreConstruct の後に立つため、適用は Ticker 側で行う
+		StartDesignTimeTicker();
+		if (IsDesignTime())
+		{
+			ApplyPreviewSample(PreviewMode);
+		}
+	}
+#endif
+}
+
+void UFishingTutorialPanelWidget::NativeDestruct()
+{
+	Super::NativeDestruct();
+
+#if WITH_EDITOR
+	if (DesignTickerHandle.IsValid())
+	{
+		FTSTicker::GetCoreTicker().RemoveTicker(DesignTickerHandle);
+		DesignTickerHandle.Reset();
+	}
+#endif
 }
 
 void UFishingTutorialPanelWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
 
-	// 倍率はフォント以外の寸法に効くため、描画寸法が変わったときだけやり直せばよい
-	const FVector2D LocalSize = MyGeometry.GetLocalSize();
-	if (!LocalSize.Equals(AppliedLocalSize, 0.5f))
+	if (bDesignerLayout)
 	{
-		ApplyLayout(LocalSize);
+		// Designer 結び付け：通常コントロールは触らず、動的部品の配置だけを実寸に追従させる
+		AppliedLocalSize = MyGeometry.GetLocalSize();
+		UpdateDesignerDynamicLayout();
+	}
+	else
+	{
+		// 倍率はフォント以外の寸法に効くため、描画寸法が変わったときだけやり直せばよい
+		const FVector2D LocalSize = MyGeometry.GetLocalSize();
+		if (!LocalSize.Equals(AppliedLocalSize, 0.5f))
+		{
+			ApplyLayout(LocalSize);
+		}
 	}
 
 	// 方向矢印バッジの軽押しは出て戻るだけの短い動きのため、ここで毎フレーム進める
@@ -471,13 +534,14 @@ void UFishingTutorialPanelWidget::BuildWidgetTree()
 	}
 
 	// --- プロンプトカード（器 → 影＋本体 → 文字 2 行） ---
-	PromptCardBox = Cast<USizeBox>(AddToRoot(Make(USizeBox::StaticClass(), TEXT("TutorialPromptCardBox")), 12));
+	USizeBox* CardBox = Cast<USizeBox>(AddToRoot(Make(USizeBox::StaticClass(), TEXT("TutorialPromptCardRoot")), 12));
+	PromptCardRoot = CardBox;
 	PromptCardShadow = Cast<UBorder>(Make(UBorder::StaticClass(), TEXT("TutorialPromptCardShadow")));
 	PromptCard = Cast<UBorder>(Make(UBorder::StaticClass(), TEXT("TutorialPromptCard")));
 	UOverlay* CardOverlay = Cast<UOverlay>(Make(UOverlay::StaticClass(), TEXT("TutorialPromptOverlay")));
-	if (PromptCardBox && CardOverlay && PromptCardShadow && PromptCard)
+	if (CardBox && CardOverlay && PromptCardShadow && PromptCard)
 	{
-		PromptCardBox->SetContent(CardOverlay);
+		CardBox->SetContent(CardOverlay);
 
 		// 影は本体の分だけ下へずらして敷き、本体がその上に載る（重なりは本体が隠す）
 		if (UOverlaySlot* ShadowSlot = CardOverlay->AddChildToOverlay(PromptCardShadow))
@@ -521,8 +585,8 @@ void UFishingTutorialPanelWidget::BuildWidgetTree()
 		}
 
 		// 出現アニメは中心を軸に拡縮する
-		PromptCardBox->SetRenderTransformPivot(FVector2D(0.5f, 0.5f));
-		PromptCardBox->SetVisibility(ESlateVisibility::Collapsed);
+		CardBox->SetRenderTransformPivot(FVector2D(0.5f, 0.5f));
+		CardBox->SetVisibility(ESlateVisibility::Collapsed);
 	}
 
 	// --- 散開する装飾円点 3 個（それぞれ独立したコントロール） ---
@@ -542,6 +606,16 @@ void UFishingTutorialPanelWidget::BuildWidgetTree()
 
 void UFishingTutorialPanelWidget::ApplyLayout(const FVector2D& InLocalSize)
 {
+	if (bDesignerLayout)
+	{
+		// Designer 結び付け：通常コントロールの位置・寸法には触れない。描画寸法は動的部品の倍率の代用基準にするだけ
+		AppliedLocalSize = InLocalSize;
+		LastDesignerArmSpaceSize = FVector2D::ZeroVector;
+		LastDesignerGaugeSpaceSize = FVector2D::ZeroVector;
+		UpdateDesignerDynamicLayout();
+		return;
+	}
+
 	if (!RootCanvas || InLocalSize.X <= 1.0f || InLocalSize.Y <= 1.0f)
 	{
 		return;
@@ -632,15 +706,18 @@ void UFishingTutorialPanelWidget::ApplyLayout(const FVector2D& InLocalSize)
 	if (ModeBadgeBorder)
 	{
 		ModeBadgeBorder->SetBrush(MakeRoundedBrush(ModeBadgeCornerRadius * S, ResolveModeBadgeBackgroundColor(), FLinearColor::Transparent, 0.0f));
-		SetWidgetVisible(ModeBadgeBorder, bModeBadgeVisible);
+		SetDynamicVisible(ModeBadgeBorder, bModeBadgeVisible);
 	}
 
 	// --- プロンプトカード（器は影ぶんだけ高い。影と本体の余白も倍率に合わせ直す） ---
 	const FVector2D CardBoxSize = FVector2D(PromptCardSize.X * S, (PromptCardSize.Y + PromptCardShadowOffset) * S);
 	const FVector2D CardBoxCenter = PromptCardCenter * S + FVector2D(0.0f, PromptCardShadowOffset * 0.5f * S);
-	PlaceAtCenter(PromptCardBox, CardBoxCenter, CardBoxSize, 12);
-	PromptCardBox->SetWidthOverride(CardBoxSize.X);
-	PromptCardBox->SetHeightOverride(CardBoxSize.Y);
+	PlaceAtCenter(PromptCardRoot, CardBoxCenter, CardBoxSize, 12);
+	if (USizeBox* CardBox = Cast<USizeBox>(PromptCardRoot))
+	{
+		CardBox->SetWidthOverride(CardBoxSize.X);
+		CardBox->SetHeightOverride(CardBoxSize.Y);
+	}
 	if (UOverlaySlot* ShadowSlot = Cast<UOverlaySlot>(PromptCardShadow->Slot))
 	{
 		ShadowSlot->SetPadding(FMargin(0.0f, PromptCardShadowOffset * S, 0.0f, 0.0f));
@@ -717,8 +794,9 @@ void UFishingTutorialPanelWidget::ApplyArmLayout()
 
 void UFishingTutorialPanelWidget::ApplyTextStyles()
 {
-	if (!TitleText)
+	if (!TitleText || bDesignerLayout)
 	{
+		// Designer 結び付け：フォントはデザイナーのものをそのまま使う（触らない）
 		return;
 	}
 
@@ -775,10 +853,23 @@ void UFishingTutorialPanelWidget::PlaceAtCenter(UWidget* InWidget, const FVector
 	}
 }
 
-void UFishingTutorialPanelWidget::SetWidgetVisible(UWidget* InWidget, bool bInVisible)
+void UFishingTutorialPanelWidget::SetDynamicVisible(UWidget* InWidget, bool bInVisible)
 {
 	if (!InWidget)
 	{
+		return;
+	}
+
+	// Designer 結び付けの通常コントロールは、デザイナーが選んだ可視性（Visible／SelfHitTestInvisible など）へ戻す。
+	// 覚えていない部品（動的部品・散開円点）はネイティブ回帰と同じ切替
+	const TWeakObjectPtr<UWidget> Key(InWidget);
+	if (const ESlateVisibility* Original = DesignerOriginalVisibility.Find(Key))
+	{
+		const ESlateVisibility Restored = bInVisible ? *Original : ESlateVisibility::Collapsed;
+		if (InWidget->GetVisibility() != Restored)
+		{
+			InWidget->SetVisibility(Restored);
+		}
 		return;
 	}
 
@@ -788,6 +879,391 @@ void UFishingTutorialPanelWidget::SetWidgetVisible(UWidget* InWidget, bool bInVi
 		InWidget->SetVisibility(NewVisibility);
 	}
 }
+
+// ==================== Designer 結び付け ====================
+
+bool UFishingTutorialPanelWidget::IsEditorPreviewContext() const
+{
+	// WBP デザイナーの預覧はワールドを持たず、レベルビューポートの預覧はエディタワールド。ゲーム中は必ずゲームワールド
+	const UWorld* World = GetWorld();
+	return !World || !World->IsGameWorld();
+}
+
+bool UFishingTutorialPanelWidget::IsDesignerOwnedSparkDots() const
+{
+	return bDesignerLayout && (Image_SparkDot1 || Image_SparkDot2 || Image_SparkDot3);
+}
+
+void UFishingTutorialPanelWidget::AddDynamicFillChild(UCanvasPanel* InCanvas, UWidget* InChild, int32 InZOrder)
+{
+	if (!InCanvas || !InChild || InChild->GetParent())
+	{
+		return;
+	}
+
+	if (UCanvasPanelSlot* Slot = InCanvas->AddChildToCanvas(InChild))
+	{
+		Slot->SetAnchors(FAnchors(0.0f, 0.0f, 1.0f, 1.0f));
+		Slot->SetAlignment(FVector2D(0.0f, 0.0f));
+		Slot->SetAutoSize(false);
+		Slot->SetOffsets(FMargin(0.0f));
+		Slot->SetZOrder(InZOrder);
+	}
+}
+
+bool UFishingTutorialPanelWidget::AreDesignerComponentsAttached() const
+{
+	const UWidgetTree* Tree = WidgetTree;
+	if (!Tree || !Tree->RootWidget)
+	{
+		return false;
+	}
+
+	// 動的部品が今の木のルートから親の連鎖で辿れるか（デザイナーが木を差し替えたら辿れない）。
+	// 省かれた部品（null）は確認対象から外す
+	const UWidget* Root = Tree->RootWidget;
+	const auto ReachesRoot = [Root](const UWidget* InWidget) -> bool
+	{
+		const UWidget* Node = InWidget;
+		int32 Guard = 0;
+		while (Node && Guard++ < 64)
+		{
+			if (Node == Root)
+			{
+				return true;
+			}
+			Node = Node->GetParent();
+		}
+		return false;
+	};
+	const auto Ok = [&ReachesRoot](const UWidget* InWidget) -> bool
+	{
+		return !InWidget || ReachesRoot(InWidget);
+	};
+
+	return Ok(GuideTrack) && Ok(ArmGuide) && Ok(TargetLineImage) && Ok(MarkerLowerImage) && Ok(MarkerUpperImage)
+		&& Ok(ArrowBadge) && Ok(ArrowGlyph) && Ok(GaugeFaceBorder) && Ok(RpmGauge) && Ok(PedalTrainer);
+}
+
+void UFishingTutorialPanelWidget::EnsureDesignerComponents()
+{
+	UWidgetTree* Tree = WidgetTree;
+	if (!Tree || !Tree->RootWidget)
+	{
+		return;
+	}
+
+	// 前回生成した動的部品が木から外れていたら（デザイナーの再構築で木が差し替わった）参照を捨てて作り直す
+	if (bDesignerComponentsCreated && AreDesignerComponentsAttached())
+	{
+		return;
+	}
+
+	bDesignerLayout = true;
+	bDesignerComponentsCreated = true;
+	DesignerOriginalVisibility.Empty();
+
+	// 通常コントロールの可視状態を覚える（表示時にデザイナーが選んだ可視性へ戻すため）。
+	// 散開円点は常に C++ が出し入れするため覚えない
+	UWidget* RegularControls[] = { Text_StageTitle.Get(), Panel_ArmStage.Get(), Panel_GaugeStage.Get(), Text_GaugeLabel.Get(),
+		Border_ModeBadge.Get(), Panel_PromptCard.Get(), Image_StreakDotA.Get(), Image_StreakDotB.Get() };
+	for (UWidget* Regular : RegularControls)
+	{
+		if (Regular)
+		{
+			DesignerOriginalVisibility.Add(TWeakObjectPtr<UWidget>(Regular), Regular->GetVisibility());
+		}
+	}
+
+	// 通常コントロールの結び付け（無い部品は null のまま＝その表示だけ出せない）
+	TitleText = Text_StageTitle;
+	GaugeLabelText = Text_GaugeLabel;
+	ModeBadgeBorder = Border_ModeBadge;
+	ModeBadgeText = Text_ModeBadge;
+	PromptCardRoot = Panel_PromptCard;
+	PromptHeadlineText = Text_PromptHeadline;
+	PromptSubtitleText = Text_PromptSubtitle;
+	StreakDotA = Image_StreakDotA;
+	StreakDotB = Image_StreakDotB;
+	SparkDot1 = Image_SparkDot1;
+	SparkDot2 = Image_SparkDot2;
+	SparkDot3 = Image_SparkDot3;
+
+	// 前回分の動的部品を捨てる
+	ArmGuide = nullptr;
+	GuideTrack = nullptr;
+	TargetLineImage = nullptr;
+	MarkerLowerImage = nullptr;
+	MarkerUpperImage = nullptr;
+	ArrowBadge = nullptr;
+	ArrowGlyph = nullptr;
+	GaugeFaceBorder = nullptr;
+	RpmGauge = nullptr;
+	PedalTrainer = nullptr;
+
+	// 動的部品の行き先（名前付きキャンバス → 無ければルートキャンバス → それも無ければ省く）
+	RootCanvas = Cast<UCanvasPanel>(Tree->RootWidget);
+	UCanvasPanel* ArmCanvas = Panel_ArmSpace ? Panel_ArmSpace : RootCanvas;
+	UCanvasPanel* GaugeCanvas = Panel_GaugeSpace ? Panel_GaugeSpace : RootCanvas;
+
+	auto Make = [Tree](UClass* InClass, const TCHAR* InName) -> UWidget*
+	{
+		return Tree->ConstructWidget<UWidget>(InClass, FName(InName));
+	};
+
+	// --- 腕ガイド・軌道弧・目標線・端マーカー・方向矢印バッジ（腕スペース。Z順はネイティブ回帰と同じ） ---
+	if (ArmCanvas)
+	{
+		if (ArmGuideClass)
+		{
+			ArmGuide = CreateWidget<UArmGuideWidget>(this, ArmGuideClass);
+			AddDynamicFillChild(ArmCanvas, ArmGuide, 6);
+		}
+
+		GuideTrack = CreateWidget<UTutorialGuideTrackWidget>(this);
+		AddDynamicFillChild(ArmCanvas, GuideTrack, 3);
+		if (GuideTrack)
+		{
+			GuideTrack->SetStyle(TrackColor, TrackThickness);
+			GuideTrack->SetVisibility(ESlateVisibility::Collapsed);
+		}
+
+		TargetLineImage = Cast<UImage>(Make(UImage::StaticClass(), TEXT("DynTargetLine")));
+		AddDynamicFillChild(ArmCanvas, TargetLineImage, 5);
+		if (TargetLineImage)
+		{
+			TargetLineImage->SetBrush(MakeRoundedBrush(TargetLineThickness * 0.5f, FLinearColor::White, FLinearColor::Transparent, 0.0f));
+			TargetLineImage->SetColorAndOpacity(TargetLineColor);
+			TargetLineImage->SetVisibility(ESlateVisibility::Collapsed);
+		}
+
+		MarkerLowerImage = Cast<UImage>(Make(UImage::StaticClass(), TEXT("DynMarkerLower")));
+		MarkerUpperImage = Cast<UImage>(Make(UImage::StaticClass(), TEXT("DynMarkerUpper")));
+		AddDynamicFillChild(ArmCanvas, MarkerLowerImage, 8);
+		AddDynamicFillChild(ArmCanvas, MarkerUpperImage, 8);
+		for (UImage* Marker : { MarkerLowerImage.Get(), MarkerUpperImage.Get() })
+		{
+			if (Marker)
+			{
+				Marker->SetBrush(MakeCircleBrush(MarkerOutlineColor, 2.0f));
+				Marker->SetColorAndOpacity(MarkerColor);
+				Marker->SetVisibility(ESlateVisibility::Collapsed);
+			}
+		}
+
+		ArrowBadge = Cast<UBorder>(Make(UBorder::StaticClass(), TEXT("DynArrowBadge")));
+		AddDynamicFillChild(ArmCanvas, ArrowBadge, 9);
+		if (ArrowBadge)
+		{
+			ArrowBadge->SetVisibility(ESlateVisibility::Collapsed);
+		}
+
+		ArrowGlyph = CreateWidget<UTutorialArrowGlyphWidget>(this);
+		AddDynamicFillChild(ArmCanvas, ArrowGlyph, 10);
+		if (ArrowGlyph)
+		{
+			ArrowGlyph->SetStyle(ArrowColor, ArrowCornerRoundness);
+			ArrowGlyph->SetVisibility(ESlateVisibility::Collapsed);
+		}
+	}
+	else if (!bDesignerArmSpaceWarningLogged)
+	{
+		bDesignerArmSpaceWarningLogged = true;
+		UE_LOG(LogFishing, Warning, TEXT("[TutorialPanel] Panel_ArmSpace もルート CanvasPanel も無いため、腕の動的部品（腕ガイド・軌道弧・目標線・端マーカー・方向矢印）を描画できません: %s"), *GetPathNameSafe(this));
+	}
+
+	// --- 回転計の面部と回転計（回転計スペース） ---
+	if (GaugeCanvas)
+	{
+		GaugeFaceBorder = Cast<UBorder>(Make(UBorder::StaticClass(), TEXT("DynGaugeFace")));
+		AddDynamicFillChild(GaugeCanvas, GaugeFaceBorder, 4);
+		if (GaugeFaceBorder)
+		{
+			GaugeFaceBorder->SetVisibility(ESlateVisibility::Collapsed);
+		}
+	}
+
+	if (RpmGaugeClass)
+	{
+		// 実行時は所有 Player から生成する（回転計が正式 Pawn を見えるようにする）。エディタでは親 Widget から
+		const TSubclassOf<UUserWidget> GaugeClass = RpmGaugeClass;
+		APlayerController* OwningPlayer = GetOwningPlayer();
+		RpmGauge = OwningPlayer ? CreateWidget<URpmGaugeWidget>(OwningPlayer, GaugeClass) : CreateWidget<URpmGaugeWidget>(this, GaugeClass);
+		if (RpmGauge)
+		{
+			if (GaugeCanvas)
+			{
+				AddDynamicFillChild(GaugeCanvas, RpmGauge, 7);
+			}
+			else if (Panel_PedalSpace)
+			{
+				Panel_PedalSpace->AddChild(RpmGauge);
+			}
+			ApplyGaugeStyle();
+			RpmGauge->SetVisibility(ESlateVisibility::Collapsed);
+		}
+		else
+		{
+			UE_LOG(LogFishing, Warning, TEXT("[TutorialPanel] 回転計 Widget の生成に失敗しました（回転計なしで動作します）"));
+		}
+	}
+
+	// --- ペダル機体（Panel_PedalSpace が有ればそこへ全面で。無ければ回転計スペースがルートキャンバスのとき設計 px 位置へ） ---
+	if (PedalTrainerClass)
+	{
+		PedalTrainer = CreateWidget<UTutorialPedalTrainerWidget>(this, PedalTrainerClass);
+		if (PedalTrainer)
+		{
+			if (Panel_PedalSpace)
+			{
+				if (UCanvasPanel* PedalCanvas = Cast<UCanvasPanel>(Panel_PedalSpace))
+				{
+					AddDynamicFillChild(PedalCanvas, PedalTrainer, 3);
+				}
+				else
+				{
+					Panel_PedalSpace->AddChild(PedalTrainer);
+				}
+			}
+			else if (GaugeCanvas)
+			{
+				AddDynamicFillChild(GaugeCanvas, PedalTrainer, 3);
+			}
+			else
+			{
+				PedalTrainer = nullptr;
+			}
+			if (PedalTrainer)
+			{
+				PedalTrainer->SetVisibility(ESlateVisibility::Collapsed);
+			}
+		}
+	}
+
+	// 暫定配置（実寸が取れる前は DesignSize と同じ倍率で置く。全面のままで大きな円として見えないようにする）
+	if (AppliedLocalSize.IsNearlyZero())
+	{
+		AppliedLocalSize = DesignSize;
+	}
+	LastDesignerArmSpaceSize = FVector2D::ZeroVector;
+	LastDesignerGaugeSpaceSize = FVector2D::ZeroVector;
+	UpdateDesignerDynamicLayout();
+}
+
+void UFishingTutorialPanelWidget::UpdateDesignerDynamicLayout()
+{
+	if (!bDesignerLayout)
+	{
+		return;
+	}
+
+	UCanvasPanel* ArmCanvas = Panel_ArmSpace ? Panel_ArmSpace : RootCanvas;
+	UCanvasPanel* GaugeCanvas = Panel_GaugeSpace ? Panel_GaugeSpace : RootCanvas;
+
+	// 腕スペースの実寸 → DesignSize からの等倍率（未計測の間は描画寸法で代用）
+	FVector2D ArmSize = ArmCanvas ? ArmCanvas->GetCachedGeometry().GetLocalSize() : FVector2D::ZeroVector;
+	FVector2D GaugeSize = GaugeCanvas ? GaugeCanvas->GetCachedGeometry().GetLocalSize() : FVector2D::ZeroVector;
+	if (ArmSize.X <= 1.0f || ArmSize.Y <= 1.0f)
+	{
+		ArmSize = AppliedLocalSize;
+	}
+	if (ArmSize.X <= 1.0f || ArmSize.Y <= 1.0f)
+	{
+		return;
+	}
+	if (GaugeSize.X <= 1.0f || GaugeSize.Y <= 1.0f)
+	{
+		GaugeSize = ArmSize;
+	}
+
+	const float S = FMath::Max(FMath::Min(
+		ArmSize.X / FMath::Max(DesignSize.X, 1.0f),
+		ArmSize.Y / FMath::Max(DesignSize.Y, 1.0f)), 0.05f);
+	AppliedScale = S;
+
+	// 実寸が変わっていないなら何もしない（毎フレーム呼ばれる前提）
+	if (ArmSize.Equals(LastDesignerArmSpaceSize, 0.5f) && GaugeSize.Equals(LastDesignerGaugeSpaceSize, 0.5f))
+	{
+		return;
+	}
+	LastDesignerArmSpaceSize = ArmSize;
+	LastDesignerGaugeSpaceSize = GaugeSize;
+
+	// --- 腕（腕ガイドの埋め込みレイアウト・端マーカー・軌道弧・目標線） ---
+	if (GuideTrack)
+	{
+		GuideTrack->SetStyle(TrackColor, TrackThickness * S);
+	}
+	ApplyArmLayout();
+
+	// --- 方向矢印バッジ（円）と自前描画の矢印（舞台中央からのずれを設計 px で指定） ---
+	const FVector2D BadgeCenter = StageCenter * S + ArrowBadgeOffset * S;
+	const float BadgeSide = ArrowBadgeRadius * S * 2.0f;
+	PlaceAtCenter(ArrowBadge, BadgeCenter, FVector2D(BadgeSide, BadgeSide), 9);
+	if (ArrowBadge)
+	{
+		ArrowBadge->SetBrush(MakeRoundedBrush(ArrowBadgeRadius * S, ArrowBadgeColor, ArrowBadgeOutlineColor, 2.0f * S));
+	}
+	const float GlyphSide = ArrowGlyphBox * S;
+	PlaceAtCenter(ArrowGlyph, BadgeCenter, FVector2D(GlyphSide, GlyphSide), 10);
+	if (ArrowGlyph)
+	{
+		ArrowGlyph->SetStyle(ArrowColor, ArrowCornerRoundness);
+	}
+
+	// --- 回転計グループ（正方形スペース＝GaugeBoxSize 相当。針の軸＝GaugeCenterRatio の位置へ面部の中心を合わせる） ---
+	if (GaugeCanvas)
+	{
+		const FVector2D EffectiveGaugeCenterRatio = RpmGauge ? RpmGauge->GaugeCenterRatio : GaugeCenterRatio;
+		const float GaugeS = FMath::Min(GaugeSize.X, GaugeSize.Y) / FMath::Max(GaugeBoxSize, 1.0f);
+		const FVector2D FaceCenter = GaugeSize * 0.5f + (EffectiveGaugeCenterRatio - FVector2D(0.5f, 0.5f)) * GaugeSize;
+		const float FaceRadius = GaugeFaceRadius * GaugeS;
+		PlaceAtCenter(GaugeFaceBorder, FaceCenter, FVector2D(FaceRadius * 2.0f, FaceRadius * 2.0f), 4);
+		if (GaugeFaceBorder)
+		{
+			GaugeFaceBorder->SetBrush(MakeRoundedBrush(FaceRadius, GaugeFaceColor, GaugeFaceOutlineColor, 3.0f * GaugeS));
+		}
+		PlaceAtCenter(RpmGauge, GaugeSize * 0.5f, GaugeSize, 7);
+	}
+
+	// --- ペダル機体（Panel_PedalSpace が無く、ルートキャンバスへ置いたときだけ設計 px の機体位置へ。全面のホストに載せた場合は触らない） ---
+	if (PedalTrainer && !Panel_PedalSpace && GaugeCanvas && GaugeCanvas == RootCanvas.Get())
+	{
+		PlaceAtCenter(PedalTrainer, MachineCenter * S, MachineDisplaySize * S, 3);
+	}
+}
+
+#if WITH_EDITOR
+void UFishingTutorialPanelWidget::StartDesignTimeTicker()
+{
+	if (DesignTickerHandle.IsValid() || !IsEditorPreviewContext())
+	{
+		return;
+	}
+	DesignTickerHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateUObject(this, &UFishingTutorialPanelWidget::TickDesignTimeLayout));
+}
+
+bool UFishingTutorialPanelWidget::TickDesignTimeLayout(float InDeltaTime)
+{
+	// ゲームワールドになったら登録を解除する（弱参照バインドのため破棄後は自動で外れる）
+	if (!IsEditorPreviewContext())
+	{
+		DesignTickerHandle.Reset();
+		return false;
+	}
+
+	if (bDesignerLayout)
+	{
+		// レベルビューポートでは Designing フラグが PreConstruct の後に立つため、ここで預覧サンプルを出す
+		if (IsDesignTime() && PreviewMode != LastAppliedPreview)
+		{
+			ApplyPreviewSample(PreviewMode);
+		}
+		UpdateDesignerDynamicLayout();
+	}
+	return true;
+}
+#endif
 
 void UFishingTutorialPanelWidget::SetupTextStyle(UTextBlock* InText, float InFontSize, const FLinearColor& InColor) const
 {
@@ -841,7 +1317,7 @@ void UFishingTutorialPanelWidget::AdvanceAnimation(float InDeltaTime)
 		PedalTrainer->AdvanceAnimation(InDeltaTime);
 	}
 
-	if (!PromptCardBox)
+	if (!PromptCardRoot)
 	{
 		return;
 	}
@@ -868,17 +1344,17 @@ void UFishingTutorialPanelWidget::AdvanceAnimation(float InDeltaTime)
 		const float AlphaValue = SmoothEase(PromptAge / FMath::Max(PromptFadeSeconds, 0.01f));
 		const float RiseValue = PromptRisePixels * S * (1.0f - SmoothEase(PromptAge / TotalSeconds));
 
-		PromptCardBox->SetRenderOpacity(AlphaValue);
-		PromptCardBox->SetRenderScale(FVector2D(ScaleValue, ScaleValue));
-		PromptCardBox->SetRenderTranslation(FVector2D(0.0f, RiseValue));
+		PromptCardRoot->SetRenderOpacity(AlphaValue);
+		PromptCardRoot->SetRenderScale(FVector2D(ScaleValue, ScaleValue));
+		PromptCardRoot->SetRenderTranslation(FVector2D(0.0f, RiseValue));
 		bPromptTransformDirty = true;
 	}
 	else if (bPromptTransformDirty)
 	{
 		// アニメが終わったら等倍・不透明・元位置へ戻す（以後は毎フレーム触らない）
-		PromptCardBox->SetRenderOpacity(1.0f);
-		PromptCardBox->SetRenderScale(FVector2D(1.0f, 1.0f));
-		PromptCardBox->SetRenderTranslation(FVector2D(0.0f, 0.0f));
+		PromptCardRoot->SetRenderOpacity(1.0f);
+		PromptCardRoot->SetRenderScale(FVector2D(1.0f, 1.0f));
+		PromptCardRoot->SetRenderTranslation(FVector2D(0.0f, 0.0f));
 		bPromptTransformDirty = false;
 	}
 
@@ -908,6 +1384,7 @@ void UFishingTutorialPanelWidget::AdvanceAnimation(float InDeltaTime)
 
 	const float SparkSide = SparkDotRadius * S * 2.0f;
 	const FLinearColor SparkTint(SparkDotColor.R, SparkDotColor.G, SparkDotColor.B, SparkDotColor.A * BurstAlpha);
+	const bool bDesignerSparks = IsDesignerOwnedSparkDots();
 	for (int32 Index = 0; Index < 3; ++Index)
 	{
 		UImage* Spark = Sparks[Index];
@@ -915,12 +1392,25 @@ void UFishingTutorialPanelWidget::AdvanceAnimation(float InDeltaTime)
 		{
 			continue;
 		}
-		const FVector2D Offset = Bases[Index] + Directions[Index].GetSafeNormal() * (DotBurstDistance * S) * Travel;
-		PlaceAtCenter(Spark, CardCenter + Offset, FVector2D(SparkSide, SparkSide), 13);
+		const FVector2D TravelOffset = Directions[Index].GetSafeNormal() * (DotBurstDistance * S) * Travel;
+		if (bDesignerSparks)
+		{
+			// Designer 配置の円点：Slot（基準位置）は触らず、描画上の平行移動だけで散かす
+			Spark->SetRenderTranslation(TravelOffset);
+		}
+		else
+		{
+			const FVector2D Offset = Bases[Index] + TravelOffset;
+			PlaceAtCenter(Spark, CardCenter + Offset, FVector2D(SparkSide, SparkSide), 13);
+		}
 		Spark->SetColorAndOpacity(SparkTint);
 		if (BurstT >= 1.0f)
 		{
 			Spark->SetVisibility(ESlateVisibility::Collapsed);
+			if (bDesignerSparks)
+			{
+				Spark->SetRenderTranslation(FVector2D::ZeroVector);
+			}
 		}
 	}
 	if (BurstT >= 1.0f)
@@ -940,20 +1430,21 @@ void UFishingTutorialPanelWidget::SetStageTitle(const FText& InText)
 	{
 		TitleText->SetText(InText);
 	}
-	SetWidgetVisible(TitleText, !InText.IsEmpty());
+	SetDynamicVisible(TitleText, !InText.IsEmpty());
 }
 
 void UFishingTutorialPanelWidget::ShowArmStage(bool bInShow)
 {
 	bArmStageShown = bInShow;
 
-	// 部品ごとの表示要求は残したまま、ステージごとに出し入れする
-	SetWidgetVisible(GuideTrack, bInShow && bEndMarkersVisible);
-	SetWidgetVisible(MarkerLowerImage, bInShow && bEndMarkersVisible);
-	SetWidgetVisible(MarkerUpperImage, bInShow && bEndMarkersVisible);
-	SetWidgetVisible(TargetLineImage, bInShow && bTargetLineVisible);
-	SetWidgetVisible(ArrowBadge, bInShow && bDirectionArrowVisible);
-	SetWidgetVisible(ArrowGlyph, bInShow && bDirectionArrowVisible);
+	// 部品ごとの表示要求は残したまま、ステージごとに出し入れする（Designer の段の器があればそれごと）
+	SetDynamicVisible(Panel_ArmStage, bInShow);
+	SetDynamicVisible(GuideTrack, bInShow && bEndMarkersVisible);
+	SetDynamicVisible(MarkerLowerImage, bInShow && bEndMarkersVisible);
+	SetDynamicVisible(MarkerUpperImage, bInShow && bEndMarkersVisible);
+	SetDynamicVisible(TargetLineImage, bInShow && bTargetLineVisible);
+	SetDynamicVisible(ArrowBadge, bInShow && bDirectionArrowVisible);
+	SetDynamicVisible(ArrowGlyph, bInShow && bDirectionArrowVisible);
 
 	if (!bInShow)
 	{
@@ -966,13 +1457,14 @@ void UFishingTutorialPanelWidget::ShowGaugeStage(bool bInShow)
 {
 	bGaugeStageShown = bInShow;
 
-	SetWidgetVisible(GaugeFaceBorder, bInShow);
-	SetWidgetVisible(RpmGauge, bInShow);
-	SetWidgetVisible(PedalTrainer, bInShow);
-	SetWidgetVisible(StreakDotA, bInShow);
-	SetWidgetVisible(StreakDotB, bInShow);
+	SetDynamicVisible(Panel_GaugeStage, bInShow);
+	SetDynamicVisible(GaugeFaceBorder, bInShow);
+	SetDynamicVisible(RpmGauge, bInShow);
+	SetDynamicVisible(PedalTrainer, bInShow);
+	SetDynamicVisible(StreakDotA, bInShow);
+	SetDynamicVisible(StreakDotB, bInShow);
 	const bool bHasLabel = GaugeLabelText && !GaugeLabelText->GetText().IsEmpty();
-	SetWidgetVisible(GaugeLabelText, bInShow && bHasLabel);
+	SetDynamicVisible(GaugeLabelText, bInShow && bHasLabel);
 }
 
 void UFishingTutorialPanelWidget::SetArmDisplay(float InHandPercent, bool bInHandValid, float InTargetPercent, bool bInTargetValid)
@@ -1011,15 +1503,15 @@ void UFishingTutorialPanelWidget::SetTargetLine(bool bInVisible, float InPercent
 		const float S = AppliedScale;
 		PlaceAtCenter(TargetLineImage, TipPosition, FVector2D(TargetLineHalfWidth * S * 2.0f, TargetLineThickness * S), 5);
 	}
-	SetWidgetVisible(TargetLineImage, bInVisible && bArmStageShown);
+	SetDynamicVisible(TargetLineImage, bInVisible && bArmStageShown);
 }
 
 void UFishingTutorialPanelWidget::SetEndMarkers(bool bInVisible)
 {
 	bEndMarkersVisible = bInVisible;
-	SetWidgetVisible(GuideTrack, bInVisible && bArmStageShown);
-	SetWidgetVisible(MarkerLowerImage, bInVisible && bArmStageShown);
-	SetWidgetVisible(MarkerUpperImage, bInVisible && bArmStageShown);
+	SetDynamicVisible(GuideTrack, bInVisible && bArmStageShown);
+	SetDynamicVisible(MarkerLowerImage, bInVisible && bArmStageShown);
+	SetDynamicVisible(MarkerUpperImage, bInVisible && bArmStageShown);
 }
 
 void UFishingTutorialPanelWidget::SetDirectionArrow(bool bInShow, bool bInPointUp)
@@ -1027,8 +1519,8 @@ void UFishingTutorialPanelWidget::SetDirectionArrow(bool bInShow, bool bInPointU
 	bDirectionArrowVisible = bInShow;
 	bDirectionArrowUp = bInPointUp;
 
-	SetWidgetVisible(ArrowBadge, bInShow && bArmStageShown);
-	SetWidgetVisible(ArrowGlyph, bInShow && bArmStageShown);
+	SetDynamicVisible(ArrowBadge, bInShow && bArmStageShown);
+	SetDynamicVisible(ArrowGlyph, bInShow && bArmStageShown);
 	if (ArrowGlyph)
 	{
 		ArrowGlyph->SetPointUp(bInPointUp);
@@ -1182,7 +1674,7 @@ void UFishingTutorialPanelWidget::SetGaugeLabel(const FText& InText)
 	{
 		GaugeLabelText->SetText(InText);
 	}
-	SetWidgetVisible(GaugeLabelText, bGaugeStageShown && !InText.IsEmpty());
+	SetDynamicVisible(GaugeLabelText, bGaugeStageShown && !InText.IsEmpty());
 }
 
 void UFishingTutorialPanelWidget::SetModeBadge(bool bInShow, bool bInDemo, const FText& InText)
@@ -1199,13 +1691,23 @@ void UFishingTutorialPanelWidget::SetModeBadge(bool bInShow, bool bInDemo, const
 	// 色はモードで決まるため、ここで毎回決め直す（ApplyLayout／ApplyTextStyles と同じ色選びを使う）
 	if (ModeBadgeBorder)
 	{
-		ModeBadgeBorder->SetBrush(MakeRoundedBrush(ModeBadgeCornerRadius * AppliedScale, ResolveModeBadgeBackgroundColor(), FLinearColor::Transparent, 0.0f));
+		if (bDesignerLayout)
+		{
+			// Designer の Border：ブラシ形状（角丸・輪郭）はそのままに地色（Tint）だけ切り替えて設定し直す
+			FSlateBrush BadgeBrush = ModeBadgeBorder->Background;
+			BadgeBrush.TintColor = FSlateColor(ResolveModeBadgeBackgroundColor());
+			ModeBadgeBorder->SetBrush(BadgeBrush);
+		}
+		else
+		{
+			ModeBadgeBorder->SetBrush(MakeRoundedBrush(ModeBadgeCornerRadius * AppliedScale, ResolveModeBadgeBackgroundColor(), FLinearColor::Transparent, 0.0f));
+		}
 	}
 	if (ModeBadgeText)
 	{
 		ModeBadgeText->SetColorAndOpacity(FSlateColor(ResolveModeBadgeTextColor()));
 	}
-	SetWidgetVisible(ModeBadgeBorder, bInShow);
+	SetDynamicVisible(ModeBadgeBorder, bInShow);
 }
 
 void UFishingTutorialPanelWidget::HideModeBadge()
@@ -1215,7 +1717,7 @@ void UFishingTutorialPanelWidget::HideModeBadge()
 
 void UFishingTutorialPanelWidget::SetPromptCard(const FString& InCardKey, const FText& InHeadline, const FText& InSubtitle, ETutorialPromptTone InTone, bool bInTriggerBurst)
 {
-	if (!PromptCardBox || !PromptHeadlineText || !PromptSubtitleText)
+	if (!PromptCardRoot || !PromptHeadlineText || !PromptSubtitleText)
 	{
 		return;
 	}
@@ -1229,12 +1731,23 @@ void UFishingTutorialPanelWidget::SetPromptCard(const FString& InCardKey, const 
 	if (bNewCard)
 	{
 		PromptAge = 0.0f;
-		// このフレームの描画で完全表示に見えないように、先頭の状態をここで確定させておく
-		PromptCardBox->SetRenderOpacity(0.0f);
-		bPromptTransformDirty = true;
-		if (bInTriggerBurst)
+		if (IsEditorPreviewContext())
 		{
-			TriggerDotBurst();
+			// エディタの預覧では AdvanceAnimation が進まないため、出現アニメを始めずに等倍・不透明で見せる
+			PromptCardRoot->SetRenderOpacity(1.0f);
+			PromptCardRoot->SetRenderScale(FVector2D(1.0f, 1.0f));
+			PromptCardRoot->SetRenderTranslation(FVector2D(0.0f, 0.0f));
+			bPromptTransformDirty = false;
+		}
+		else
+		{
+			// このフレームの描画で完全表示に見えないように、先頭の状態をここで確定させておく
+			PromptCardRoot->SetRenderOpacity(0.0f);
+			bPromptTransformDirty = true;
+			if (bInTriggerBurst)
+			{
+				TriggerDotBurst();
+			}
 		}
 	}
 
@@ -1247,14 +1760,14 @@ void UFishingTutorialPanelWidget::SetPromptCard(const FString& InCardKey, const 
 		PromptSubtitleText->SetText(InSubtitle);
 	}
 	PromptHeadlineText->SetColorAndOpacity(FSlateColor(ResolveToneColor(InTone)));
-	SetWidgetVisible(PromptCardBox, true);
+	SetDynamicVisible(PromptCardRoot, true);
 }
 
 void UFishingTutorialPanelWidget::HidePromptCard()
 {
 	bPromptCardVisible = false;
 	PromptCardKey.Reset();
-	SetWidgetVisible(PromptCardBox, false);
+	SetDynamicVisible(PromptCardRoot, false);
 }
 
 void UFishingTutorialPanelWidget::TriggerDotBurst()
@@ -1269,5 +1782,140 @@ void UFishingTutorialPanelWidget::TriggerDotBurst()
 			Spark->SetColorAndOpacity(FLinearColor(SparkDotColor.R, SparkDotColor.G, SparkDotColor.B, 0.0f));
 			Spark->SetVisibility(ESlateVisibility::HitTestInvisible);
 		}
+	}
+}
+
+// ==================== デザイナー預覧 ====================
+
+void UFishingTutorialPanelWidget::ApplyPreviewSample(ETutorialPanelPreview InSample)
+{
+	// 進行ロジックには触らず、表示 I/F だけですべて消した状態から積み上げる（GameMode の表示指定が常に優先される）
+	LastAppliedPreview = InSample;
+	CancelGuideNudge();
+	HidePromptCard();
+	HideModeBadge();
+	SetStageTitle(FText::GetEmpty());
+	SetGaugeLabel(FText::GetEmpty());
+	SetStreakDots(0);
+	SetEndMarkers(false);
+	SetTargetLine(false, 0.0f);
+	SetDirectionArrow(false, true);
+	ShowGaugeStage(false);
+	ShowArmStage(false);
+	SetGaugeDisplayValue(0.0f, false);
+
+	// 散開円点は預覧では散らさない（AdvanceAnimation が進まないため）
+	DotBurstAge = -1.0f;
+	UImage* Sparks[3] = { SparkDot1, SparkDot2, SparkDot3 };
+	for (UImage* Spark : Sparks)
+	{
+		if (Spark)
+		{
+			Spark->SetRenderTranslation(FVector2D::ZeroVector);
+			Spark->SetVisibility(ESlateVisibility::Collapsed);
+		}
+	}
+
+	// 文案は GameMode の既定値と同じ言い回しの見本（ローカライズ収集対象。ゲーム中は使わない）
+	const FText DemoBadge = NSLOCTEXT("FishingTutorialPanel", "Preview.DemoBadge", "おてほん");
+	const FText PracticeBadge = NSLOCTEXT("FishingTutorialPanel", "Preview.PracticeBadge", "きみの ばん");
+	const FText GaugeLabel = NSLOCTEXT("FishingTutorialPanel", "Preview.GaugeLabel", "はやさ");
+
+	switch (InSample)
+	{
+	case ETutorialPanelPreview::ReadyDemo:
+		SetStageTitle(NSLOCTEXT("FishingTutorialPanel", "Preview.ReadyTitle", "じゅんびの れんしゅう"));
+		ShowArmStage(true);
+		SetTargetLine(true, 0.2f);
+		SetArmDisplay(1.0f, true, 0.0f, false);
+		SetModeBadge(true, true, DemoBadge);
+		SetPromptCard(TEXT("PreviewReadyDemo"),
+			NSLOCTEXT("FishingTutorialPanel", "Preview.ReadyDemo.Headline", "おてほんを みよう"),
+			NSLOCTEXT("FishingTutorialPanel", "Preview.ReadyDemo.Subtitle", "てを ゆっくり おろすよ。"), ETutorialPromptTone::Neutral, false);
+		break;
+
+	case ETutorialPanelPreview::ReadyPractice:
+		SetStageTitle(NSLOCTEXT("FishingTutorialPanel", "Preview.ReadyTitle", "じゅんびの れんしゅう"));
+		ShowArmStage(true);
+		SetTargetLine(true, 0.2f);
+		SetArmDisplay(0.15f, true, 0.0f, false);
+		SetModeBadge(true, false, PracticeBadge);
+		SetPromptCard(TEXT("PreviewReadyPractice"),
+			NSLOCTEXT("FishingTutorialPanel", "Preview.Practice.Headline", "きみの ばん！"),
+			NSLOCTEXT("FishingTutorialPanel", "Preview.ReadyPractice.Subtitle", "てを おろして そのまま まってね。"), ETutorialPromptTone::Practice, false);
+		break;
+
+	case ETutorialPanelPreview::HandUpDownDemo:
+		SetStageTitle(NSLOCTEXT("FishingTutorialPanel", "Preview.HandUpDownTitle", "てを あげたり おろしたり"));
+		ShowArmStage(true);
+		SetEndMarkers(true);
+		SetArmDisplay(0.6f, true, 0.75f, true);
+		SetDirectionArrow(true, true);
+		SetModeBadge(true, true, DemoBadge);
+		SetPromptCard(TEXT("PreviewHandUpDownDemo"),
+			NSLOCTEXT("FishingTutorialPanel", "Preview.HandUpDownDemo.Headline", "おてほんを みよう"),
+			NSLOCTEXT("FishingTutorialPanel", "Preview.HandUpDownDemo.Subtitle", "はせんに あわせて、てを あげて おろすよ。"), ETutorialPromptTone::Neutral, false);
+		break;
+
+	case ETutorialPanelPreview::HandUpDownNudge:
+		SetStageTitle(NSLOCTEXT("FishingTutorialPanel", "Preview.HandUpDownTitle", "てを あげたり おろしたり"));
+		ShowArmStage(true);
+		SetEndMarkers(true);
+		SetArmDisplay(0.3f, true, 0.6f, true);
+		SetDirectionArrow(true, false);
+		SetModeBadge(true, false, PracticeBadge);
+		SetPromptCard(TEXT("PreviewHandUpDownNudge"),
+			NSLOCTEXT("FishingTutorialPanel", "Preview.HandUpDownNudge.Headline", "はせんに あわせよう。"),
+			NSLOCTEXT("FishingTutorialPanel", "Preview.HandUpDownNudge.Subtitle", "すこし はやく てを うごかそう。"), ETutorialPromptTone::Nudge, false);
+		break;
+
+	case ETutorialPanelPreview::ReelDemo:
+		SetStageTitle(NSLOCTEXT("FishingTutorialPanel", "Preview.ReelTitle", "ペダルを こごう"));
+		ShowGaugeStage(true);
+		SetGaugeThresholds(20.0f, 50.0f);
+		SetGaugeDisplayValue(35.0f, true);
+		SetPedalRotationInput(30.0f, true, true);
+		SetStreakDots(1);
+		SetGaugeLabel(GaugeLabel);
+		SetModeBadge(true, true, DemoBadge);
+		SetPromptCard(TEXT("PreviewReelDemo"),
+			NSLOCTEXT("FishingTutorialPanel", "Preview.ReelDemo.Headline", "おてほんを みよう"),
+			NSLOCTEXT("FishingTutorialPanel", "Preview.ReelDemo.Subtitle", "はやさを きもちに あわせて こごうよ。"), ETutorialPromptTone::Neutral, false);
+		break;
+
+	case ETutorialPanelPreview::ReelPassed:
+		SetStageTitle(NSLOCTEXT("FishingTutorialPanel", "Preview.ReelTitle", "ペダルを こごう"));
+		ShowGaugeStage(true);
+		SetGaugeThresholds(20.0f, 50.0f);
+		SetGaugeDisplayValue(35.0f, true);
+		SetStreakDots(2);
+		SetGaugeLabel(GaugeLabel);
+		SetPromptCard(TEXT("PreviewReelPassed"),
+			NSLOCTEXT("FishingTutorialPanel", "Preview.ReelPassed.Headline", "できた！"),
+			NSLOCTEXT("FishingTutorialPanel", "Preview.ReelPassed.Subtitle", "つぎは つりあげだよ。"), ETutorialPromptTone::Good, false);
+		break;
+
+	case ETutorialPanelPreview::CatchingPractice:
+		SetStageTitle(NSLOCTEXT("FishingTutorialPanel", "Preview.CatchingTitle", "つりあげ"));
+		ShowArmStage(true);
+		SetTargetLine(true, 0.95f);
+		SetArmDisplay(0.6f, true, 0.0f, false);
+		SetDirectionArrow(true, true);
+		SetModeBadge(true, false, PracticeBadge);
+		SetPromptCard(TEXT("PreviewCatchingPractice"),
+			NSLOCTEXT("FishingTutorialPanel", "Preview.Practice.Headline", "きみの ばん！"),
+			NSLOCTEXT("FishingTutorialPanel", "Preview.CatchingPractice.Subtitle", "てを あたまより うえへ あげよう。"), ETutorialPromptTone::Practice, false);
+		break;
+
+	case ETutorialPanelPreview::DeviceWait:
+		ShowArmStage(true);
+		SetPromptCard(TEXT("PreviewDeviceWait"),
+			NSLOCTEXT("FishingTutorialPanel", "Preview.DeviceWait.Headline", "うでの センサーを たしかめてね。"),
+			NSLOCTEXT("FishingTutorialPanel", "Preview.DeviceWait.Subtitle", "つながったら はじまるよ。"), ETutorialPromptTone::Device, false);
+		break;
+
+	case ETutorialPanelPreview::None:
+	default:
+		break;
 	}
 }

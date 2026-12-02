@@ -59,6 +59,13 @@ void UFishFightMeterWidget::NativeConstruct()
 	}
 	// 2026.10.22 Lee endーーー
 
+	// 2026.12.02 Lee startーーー 旧矢印ガイド 3 点の恒久非表示 ーーー
+	// 旧手部上下位置バー（ProgressBar_HandHeight）と同一直線指示器（Image_ArrowRange／Image_Arrow）を
+	// 正式 HUD のレイアウト木から外す。以降の ApplyPhase／Tick で BP 側イベントが可視性を戻そうと
+	// しても描画されない。bUseArmGuidePanel に依らず必ず実行する（WBP 側の資産清理は Codex が担当）
+	RetireLegacyArrowControls();
+	// 2026.12.02 Lee endーーー
+
 	APawn* OwnerPawn = GetOwningPlayerPawn();
 	if (!OwnerPawn)
 	{
@@ -142,8 +149,9 @@ void UFishFightMeterWidget::NativeConstruct()
 	}
 
 	// 2026.10.21 Lee startーーー 原図腕ガイドの生成と初回同期 ーーー
-	// ApplyPhase 内の BP イベントで旧ガイドが再表示され得るため、生成後に強制非表示を 1 回適用する。
-	// 子 Widget の生成に失敗した場合は旧 UI を残す（空白化しない）
+	// ApplyPhase 内の BP イベントで旧ガイドの可視性が戻され得るため、生成後に強制非表示を 1 回適用する
+	// （2026.12.02：旧 3 点は既に RetireLegacyArrowControls で木から外しているため、これは保険動作）。
+	// 子 Widget の生成に失敗しても旧 3 点が戻ることはない（腕ガイド無しで RPM・ステップバー等のみ表示）
 	if (bUseArmGuidePanel)
 	{
 		EnsureArmGuideWidget();
@@ -246,7 +254,9 @@ void UFishFightMeterWidget::NativeTick(const FGeometry& MyGeometry, float InDelt
 	// 2026.10.21 Lee startーーー 原図腕ガイドの毎フレーム更新 ーーー
 	// BP 側イベント（OnArrowUpdated 等）が同一 Tick 内で旧ガイドの可視性を戻し得るため、
 	// Tick の最後で入力適用と強制非表示を行う（新 UI 有効中のみ。false へ下げたら子 Widget を解放して
-	// 旧 UI の可視性制御を BP 側イベントへ返す）。子 Widget が無い（生成失敗）場合は旧 UI を残す
+	// 他 UI の可視性制御を BP 側イベントへ返す）。
+	// 2026.12.02：旧 3 点は生成時にレイアウト木から外しているため、子 Widget が無い（生成失敗）場合も
+	// 旧 UI が戻ることはない（ForceHide は保険）
 	if (bUseArmGuidePanel)
 	{
 		EnsureArmGuideWidget();
@@ -759,9 +769,20 @@ void UFishFightMeterWidget::EnsureArmGuideWidget()
 	// ArmGuidePreview／ArmGuidePreviewText があれば、その slot レイアウトと padding を実 Widget へ
 	// 複写する（WBP の現在値が優先。生成時に 1 回だけ・毎フレームの再計算なし。テンプレートの
 	// slot 自体は移動・改変しない。無い場合は既定レイアウトのまま）
+	// 2026.12.02 Lee startーーー 腕レイアウトの複写元をプレビュー腕 Image に統一 ーーー
+	// ArmGuidePreviewSolid（実線プレビュー）の slot を優先し、無ければ ArmGuidePreviewDashed（破線）
+	// を渡す。両者は同軸・同寸法で並んでいるためどちらでも同じ。プレビューの描画角（デザイナー示意）
+	// は複写されず、実腕の角度は従来どおり手高データで毎フレーム決まる
+	UImage* PreviewArm = Cast<UImage>(GetWidgetFromName(TEXT("ArmGuidePreviewSolid")));
+	if (!PreviewArm)
+	{
+		PreviewArm = Cast<UImage>(GetWidgetFromName(TEXT("ArmGuidePreviewDashed")));
+	}
 	ArmGuideWidget->ApplyDesignerTemplate(
 		Cast<UBorder>(GetWidgetFromName(TEXT("ArmGuidePreview"))),
-		Cast<UTextBlock>(GetWidgetFromName(TEXT("ArmGuidePreviewText"))));
+		Cast<UTextBlock>(GetWidgetFromName(TEXT("ArmGuidePreviewText"))),
+		PreviewArm);
+	// 2026.12.02 Lee endーーー
 	// 2026.10.22 Lee endーーー
 
 	UE_LOG(LogFishing, Log, TEXT("[FightMeter] ArmGuideWidget を生成し %s へ挿入しました"), *HostCanvas->GetName());
@@ -863,10 +884,56 @@ float UFishFightMeterWidget::ReadReadyDownPercent(bool& bOutValid)
 	return 0.0f;
 }
 
+// 2026.12.02 Lee startーーー 旧矢印ガイド 3 点の恒久非表示 ーーー
+void UFishFightMeterWidget::RetireLegacyArrowControls()
+{
+	// 旧手部上下位置バーと同一直線指示器の 2 Image。Collapsed にしてから親から外すことで、
+	// 以後 BP 側イベントが SetVisibility(Visible) してもレイアウト木に戻らない限り描画されない。
+	// Widget オブジェクトは破棄しない（WBP 側の変数参照・BP イベントとの互換を保つ）。
+	// 束縛が無い（WBP 側で既に削除済み）場合は静かにスキップする
+	struct FLegacyTarget
+	{
+		UWidget* Widget;
+		const TCHAR* Name;
+	};
+	const FLegacyTarget Targets[] =
+	{
+		{ ProgressBar_HandHeight.Get(), TEXT("ProgressBar_HandHeight") },
+		{ Image_ArrowRange.Get(),       TEXT("Image_ArrowRange") },
+		{ Image_Arrow.Get(),            TEXT("Image_Arrow") },
+	};
+
+	int32 RetiredCount = 0;
+	int32 MissingCount = 0;
+	for (const FLegacyTarget& Target : Targets)
+	{
+		if (!Target.Widget)
+		{
+			// WBP 側で既に削除されている（Codex の資産清理後）場合は null。静かに数えるだけ
+			++MissingCount;
+			continue;
+		}
+		Target.Widget->SetVisibility(ESlateVisibility::Collapsed);
+		// 二次構築（NativeConstruct の再呼び出し）では既に親が無いため、親があるときだけ外す
+		if (Target.Widget->GetParent())
+		{
+			Target.Widget->RemoveFromParent();
+		}
+		++RetiredCount;
+		UE_LOG(LogFishing, Log, TEXT("[FightMeter] 旧ガイド %s をレイアウト木から外しました（Parent=%s）"),
+			Target.Name, Target.Widget->GetParent() ? TEXT("残存") : TEXT("なし"));
+	}
+
+	UE_LOG(LogFishing, Log, TEXT("[FightMeter] 旧矢印ガイドの恒久非表示を完了: 外した=%d / WBP に無し=%d"), RetiredCount, MissingCount);
+}
+// 2026.12.02 Lee endーーー
+
 void UFishFightMeterWidget::ForceHideLegacyArrowControls()
 {
 	// BP 側イベント（OnArrowUpdated／OnArrowGuideVisibilityChanged 等）が毎フレーム可視性を
-	// 戻し得るため、新 UI 有効中は毎フレーム強制非表示にする（資産・BP は変更しない）
+	// 戻し得るため、新 UI 有効中は毎フレーム強制非表示にする（資産・BP は変更しない）。
+	// 2026.12.02：3 点は NativeConstruct の RetireLegacyArrowControls で既に木から外れて Collapsed 済み。
+	// ここは BP 側から再び木へ戻された場合の保険で、通常は可視性変化なしの no-op として通過する
 	if (ProgressBar_HandHeight)
 	{
 		ProgressBar_HandHeight->SetVisibility(ESlateVisibility::Collapsed);
@@ -886,10 +953,12 @@ void UFishFightMeterWidget::RestoreLegacyArrowVisibility()
 	// 強制非表示で上書きしていた旧ガイド群を、現在フェーズの論理状態へ即時復帰させる。
 	// ApplyPhaseVisibility の変化検出キャッシュ（bArrowGuideVisible 等）は論理状態を維持したまま
 	// なので、ここで BP イベントを明示的に再通知する（同一フェーズ中の true→false 切替対策）。
-	// 可視性以外（RPM・総時間・ステップバー・結果）の状態には触れない
+	// 可視性以外（RPM・総時間・ステップバー・結果）の状態には触れない。
+	// 2026.12.02：旧矢印 3 点は生成時に木から外しているため、ArrowGuide=true の通知で戻るのは
+	// BP 側で同じイベントに繋がっている他 UI（あれば）だけ。旧 3 点は常に非表示のまま
 	const bool bArrowGuideShouldBeVisible = (CurrentPhase == EFishingPhase::HandUpDown);
 	const bool bRpmGaugeShouldBeVisible = (CurrentPhase == EFishingPhase::Reel);
-	UE_LOG(LogFishing, Log, TEXT("[FightMeter] 旧ガイドの可視性を復帰: ArrowGuide=%d / RpmGauge=%d (Phase=%d)"),
+	UE_LOG(LogFishing, Log, TEXT("[FightMeter] フェーズ由来の可視性を BP へ再通知: ArrowGuide=%d / RpmGauge=%d (Phase=%d)"),
 		bArrowGuideShouldBeVisible ? 1 : 0, bRpmGaugeShouldBeVisible ? 1 : 0, static_cast<int32>(CurrentPhase));
 	OnArrowGuideVisibilityChanged(bArrowGuideShouldBeVisible);
 	OnRpmGaugeVisibilityChanged(bRpmGaugeShouldBeVisible);

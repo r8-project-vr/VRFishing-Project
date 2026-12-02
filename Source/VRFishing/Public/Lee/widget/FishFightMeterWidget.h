@@ -153,8 +153,11 @@ protected:
 	// 2026.09.09 Lee endーーー
 
 	// 2026.10.21 Lee startーーー 旧矢印ガイド群の束縛（新 UI 有効中は毎フレーム強制非表示。資産は残す） ーーー
+	// 2026.12.02 Lee：正式 HUD では旧 3 点（ProgressBar_HandHeight／Image_ArrowRange／Image_Arrow）を
+	// レイアウト木から外して恒久的に非表示にする（NativeConstruct の RetireLegacyArrowControls）。
+	// 束縛自体は残す（WBP 側の変数・BP イベントとの互換を保ち、資産コンパイルを壊さないため）
 
-	/** @brief 旧・手高 ProgressBar（WBP 既存コントロール。新 UI 有効中は非表示へ強制する） */
+	/** @brief 旧・手高 ProgressBar（WBP 既存コントロール。2026.12.02 から生成時にレイアウト木から外す） */
 	UPROPERTY(BlueprintReadOnly, Category = "Meter|LegacyGuide", meta = (BindWidgetOptional))
 	TObjectPtr<UProgressBar> ProgressBar_HandHeight = nullptr;
 
@@ -172,7 +175,9 @@ protected:
 
 	/**
 	 * @brief 原図腕ガイドパネルを使用するか（既定 true）。
-	 * @note false へ下げると子 Widget を解放し、旧矢印ガイド（BP 側イベント制御）へ戻す。
+	 * @note false へ下げると子 Widget を解放する（腕ガイドは何も出なくなる）。
+	 *       2026.12.02：旧矢印ガイド（ProgressBar_HandHeight／Image_ArrowRange／Image_Arrow）は
+	 *       正式 HUD では生成時にレイアウト木から外しているため、false にしても旧 UI へは戻らない。
 	 *       実行中切替も可能（Tick で検出して生成／解放する）。二次構築を壊さない。
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Meter|ArmGuide")
@@ -448,14 +453,33 @@ private:
 	 */
 	float ReadReadyDownPercent(bool& bOutValid);
 
-	/** @brief 新 UI 有効中、旧矢印ガイド群を毎フレーム強制非表示にする（BP 側イベントの毎フレーム再表示対策） */
+	/**
+	 * @brief 旧矢印ガイド 3 点（ProgressBar_HandHeight／Image_ArrowRange／Image_Arrow）を正式 HUD の
+	 *        レイアウト木から外し、恒久的に非表示にする（2026.12.02 Lee）。
+	 * @note NativeConstruct の最初（ApplyPhase 等の BP イベント発火より前）に 1 回だけ呼ぶ。
+	 *       Collapsed ＋ RemoveFromParent とすることで、以後に BP 側イベントが SetVisibility(Visible)
+	 *       しても描画されない（Widget オブジェクト自体は残るので BP の変数参照は null にならず、
+	 *       SetVisibility／SetPercent 等の呼び出しも安全に no-op）。
+	 *       bUseArmGuidePanel の値に依らず必ず実行する（旧 UI へ戻す経路は正式 HUD では提供しない）。
+	 *       反射 interface（BindWidgetOptional／BP イベント）は削除しない（資産コンパイル互換のため）。
+	 */
+	void RetireLegacyArrowControls();
+
+	/**
+	 * @brief 新 UI 有効中、旧矢印ガイド群を毎フレーム強制非表示にする（BP 側イベントの毎フレーム再表示対策）。
+	 * @note 2026.12.02：RetireLegacyArrowControls で 3 点は既にレイアウト木から外れているため、
+	 *       通常は Collapsed 済みで no-op。万が一 BP 側から再び木へ戻された場合の保険として残す。
+	 */
 	void ForceHideLegacyArrowControls();
 
 	/**
-	 * @brief 子 Widget 解放後、旧ガイド群の可視性を現在フェーズの論理状態へ即時復帰させる。
+	 * @brief 子 Widget 解放後、BP 側へフェーズ由来の可視性を現在の論理状態へ即時再通知する。
 	 * @note ApplyPhaseVisibility は変化検出付きのため同一フェーズでは BP イベントを再発火しない。
-	 *       同一フェーズ中の true→false 切替で子 Widget を解放したとき、強制非表示のまま旧 UI が
-	 *       空白になる対策。ここでは可視性の再通知のみ行い、RPM／ステップバー等の状態は触れない。
+	 *       同一フェーズ中の true→false 切替で子 Widget を解放したとき、RPM ゲージ等が強制非表示の
+	 *       まま残る対策。ここでは可視性の再通知のみ行い、RPM／ステップバー等の状態は触れない。
+	 *       2026.12.02：旧矢印ガイド 3 点は生成時にレイアウト木から外しているため、ここで
+	 *       OnArrowGuideVisibilityChanged(true) が発火しても旧 3 点が表示されることはない
+	 *       （RPM ゲージ等、他の UI の BP 可視性だけが実際に切り替わる）。
 	 */
 	void RestoreLegacyArrowVisibility();
 

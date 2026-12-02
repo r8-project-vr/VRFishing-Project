@@ -4,12 +4,14 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "Containers/Ticker.h"
 #include "FishingTutorialPanelWidget.generated.h"
 
 class UArmGuideWidget;
 class UBorder;
 class UCanvasPanel;
 class UImage;
+class UPanelWidget;
 class URpmGaugeWidget;
 class USizeBox;
 class UTextBlock;
@@ -125,6 +127,26 @@ private:
 };
 
 /**
+ * @brief デザイナー預覧用の表示サンプル（Tutorial|Preview）。ゲームの進行には関与しない（2026-12-02 追加）。
+ * @note WBP デザイナーとレベルビューポートの預覧インスタンスだけで適用される（IsDesignTime または
+ *       非ゲームワールド）。ゲーム中はこの値を読まない。 ApplyPreviewSample はデバッグ預覧用に公開するが、
+ *       GameMode は呼ばない（GameMode の表示指定が常に優先される）
+ */
+UENUM(BlueprintType)
+enum class ETutorialPanelPreview : uint8
+{
+	None			UMETA(DisplayName = "なし"),
+	ReadyDemo		UMETA(DisplayName = "準備・見本"),
+	ReadyPractice	UMETA(DisplayName = "準備・練習"),
+	HandUpDownDemo	UMETA(DisplayName = "上下・見本"),
+	HandUpDownNudge	UMETA(DisplayName = "上下・矯正"),
+	ReelDemo		UMETA(DisplayName = "リール・見本"),
+	ReelPassed		UMETA(DisplayName = "リール・通過"),
+	CatchingPractice UMETA(DisplayName = "つりあげ・練習"),
+	DeviceWait		UMETA(DisplayName = "装置待機")
+};
+
+/**
  * @brief チュートリアル用の世界空間パネル Widget（表示専用・2026-12-01 再構築）。
  * @note 正式 HUD（WBP_TestFishAttrationUI）は埋め込まない。腕・回転計・ペダル機体・背景・テキスト・
  *       プロンプトカード・装飾円点をそれぞれ独立したコントロールとして WidgetTree を自己構築し、
@@ -132,6 +154,13 @@ private:
  *       を埋め込み、回転計は既存 URpmGaugeWidget（WBP_RpmGauge）をそのまま配置し、
  *       ペダル機体は専用の UTutorialPedalTrainerWidget（ベクタ自前描画・回転は入力値の純表示）を配置する
  *       （2026-12-01 ペダル機体追加。リール段だけ出し、機体を左・回転計を右へ並べる）。
+ *
+ *       【Designer レイアウト（2026-12-02 追加）】子 Blueprint がデザイナーでルートを持つときは
+ *       WidgetTree を作り直さず、コントロール名（BindWidgetOptional・すべて任意）で結び付けて状態・
+ *       文案・アニメ・動的部品だけを駆動する。通常コントロール（背景・舞台・タイトル・カード・バッジ・
+ *       ラベル）の位置・寸法・フォント・通常色には触らない。腕ガイド・軌道弧・目標線・端マーカー・
+ *       方向矢印・回転計の面部は C++ が生成し、名前付きキャンバス（Panel_ArmSpace／Panel_GaugeSpace）へ
+ *       DesignSize 比率で配置する。ルートが無いネイティブクラスのまま使うときは従来の自己構築に戻る
  *
  *       表示の指定はすべて GameMode が「状態が変わったとき」だけ行う。カードの出現アニメと円点の
  *       散開は AdvanceAnimation で GameMode の Tick から進める（世界空間 Widget の Slate Tick に
@@ -152,8 +181,18 @@ public:
 	UFishingTutorialPanelWidget(const FObjectInitializer& ObjectInitializer);
 
 protected:
-	/** @brief 初期化。WidgetTree を自己構築し、設計寸法で初期レイアウトを決める */
+	/** @brief 初期化。子 Blueprint のルートがあれば Designer 結び付け、無ければ WidgetTree を自己構築して設計寸法で初期レイアウトを決める */
 	virtual void NativeOnInitialized() override;
+
+	/**
+	 * @brief 構築前処理。Designer 結び付けを確定させ、エディタの預覧インスタンスなら表示サンプルを出す
+	 * @note エディタ（WBP デザイナー・レベルビューポート）では NativeOnInitialized が呼ばれないため、
+	 *       Designer 結び付けはここからも行う。実行時は NativeOnInitialized の後に 1 回呼ばれるだけ（再結び付けはしない）
+	 */
+	virtual void NativePreConstruct() override;
+
+	/** @brief 終了処理。エディタ預覧用の Ticker 登録を外す */
+	virtual void NativeDestruct() override;
 
 	/** @brief 毎フレーム処理。描画寸法の変化を見てレイアウトをやり直し、方向矢印バッジの軽押しを進める（カードと円点のアニメはここでは進めない） */
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
@@ -279,12 +318,52 @@ public:
 	/**
 	 * @brief 描画寸法を指定してレイアウトをやり直す（GameMode が生成直後に DrawSize で呼ぶ）。
 	 * @param InLocalSize Widget のローカル描画寸法 [px]。前回と同じなら何もしない
+	 * @note Designer 結び付けのときは通常コントロールに触れず、動的部品の倍率計算の基準寸法として使うだけ
 	 */
 	void ApplyLayout(const FVector2D& InLocalSize);
+
+	/** @brief 子 Blueprint のデザイナーレイアウトに結び付いているか（false＝ネイティブ自己構築） */
+	bool IsDesignerLayout() const { return bDesignerLayout; }
+
+	/**
+	 * @brief 表示サンプルを適用する（デバッグ・デザイナー預覧用の純表示）。
+	 * @param InSample 適用するサンプル（None は何も出さない姿に戻す）
+	 * @note GameMode の進行には関与しない。デザイナーでは PreviewMode の値がここへ渡される
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Tutorial|Preview")
+	void ApplyPreviewSample(ETutorialPanelPreview InSample);
 
 protected:
 	/** @brief WidgetTree の構築（OnInitialized から 1 回だけ） */
 	void BuildWidgetTree();
+
+	// ==================== Designer 結び付け（子 Blueprint のルートがあるとき） ====================
+
+	/** @brief Designer のコントロールを結び付け、動的部品を名前付きキャンバスへ生成して通常コントロールの可視状態を覚える（1 回だけ。木が差し替わったらやり直す） */
+	void EnsureDesignerComponents();
+
+	/** @brief 生成済みの動的部品が今も WidgetTree のコンテナへ繋がっているか（デザイナーの再構築で木が差し替わったら false） */
+	bool AreDesignerComponentsAttached() const;
+
+	/** @brief Designer の動的部品を配置し直す（腕スペースの実寸から倍率を求める。実寸が取れない間は描画寸法で代用する） */
+	void UpdateDesignerDynamicLayout();
+
+	/** @brief 動的部品をキャンバスへ「全面」で載せる（Designer 結び付け専用。既に親があれば何もしない） */
+	static void AddDynamicFillChild(UCanvasPanel* InCanvas, UWidget* InChild, int32 InZOrder);
+
+	/** @brief エディタの預覧文脈か（WBP デザイナー＝ワールド無し、またはレベルエディタ＝非ゲームワールド）。ゲーム中は必ず false */
+	bool IsEditorPreviewContext() const;
+
+	/** @brief 散開する円点が Designer の通常コントロールか（なら Slot を動かさず RenderTranslation だけ使う） */
+	bool IsDesignerOwnedSparkDots() const;
+
+#if WITH_EDITOR
+	/** @brief デザイナーでは NativeTick が走らないため、コア Ticker で動的部品の配置とサンプルの切替を追従させる（二重登録しない） */
+	void StartDesignTimeTicker();
+
+	/** @brief デザイナー用 Ticker の 1 回分。ゲームワールドになったら登録を解除する */
+	bool TickDesignTimeLayout(float InDeltaTime);
+#endif
 
 	/** @brief すべての文字コントロールへフォント（太字＋同色の細い縁）を適用する */
 	void ApplyTextStyles();
@@ -304,8 +383,8 @@ protected:
 	 */
 	void PlaceAtCenter(UWidget* InWidget, const FVector2D& InCenter, const FVector2D& InSize, int32 InZOrder) const;
 
-	/** @brief 表示／非表示を切り替える（状態が同じなら何もしない） */
-	static void SetWidgetVisible(UWidget* InWidget, bool bInVisible);
+	/** @brief 表示 I/F から動的部品を出し入れする（Designer 結び付けの通常コントロールは元の可視性へ戻す。それ以外は HitTestInvisible／Collapsed） */
+	void SetDynamicVisible(UWidget* InWidget, bool bInVisible);
 
 	/**
 	 * @brief 文字コントロールへフォント・色・中央揃えを適用する。
@@ -333,9 +412,90 @@ protected:
 	/** @brief 軽押しの現在の量 [px] を円と矢印へ同じ値で掛ける（前回と同じ値なら何もしない） */
 	void ApplyGuideNudgeOffset(float InPixels);
 
+	// ==================== Designer 結び付け（子 WBP のコントロール名・すべて任意） ====================
+	// ルートを持つ子 Blueprint のときだけ結び付く。位置・寸法・フォント・通常色は C++ から触らない。
+	// 結び付き先の無い部品はネイティブ回帰と同じ自己構築になく、動的部品は名前付きキャンバス（またはルートキャンバス）へ生成する
+
+	/** @brief 段タイトル（TextBlock）。文案と表示切替だけ C++ が行う */
+	UPROPERTY(BlueprintReadOnly, Category = "Tutorial|Designer", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> Text_StageTitle = nullptr;
+
+	/** @brief 腕ステージ（腕・目標・案内矢印の領域）の器。任意の Widget。ステージごとに出し入れする */
+	UPROPERTY(BlueprintReadOnly, Category = "Tutorial|Designer", meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> Panel_ArmStage = nullptr;
+
+	/** @brief 回転計ステージ（回転計・機体・連続達成ドットの領域）の器。任意の Widget。ステージごとに出し入れする */
+	UPROPERTY(BlueprintReadOnly, Category = "Tutorial|Designer", meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> Panel_GaugeStage = nullptr;
+
+	/**
+	 * @brief 腕の動的部品（腕ガイド・軌道弧・目標線・端マーカー・方向矢印バッジ）を C++ が生成・配置するキャンバス
+	 * @note DesignSize（既定 1280x720）と同じ比率の全面キャンバス推奨。チュートリアル|Layout の px 値を
+	 *       「このキャンバスの実寸 ÷ DesignSize」の等倍率で配置する。無ければルートが CanvasPanel のときルートへ、
+	 *       それ以外では腕の動的部品を省く（警告ログ 1 回）
+	 */
+	UPROPERTY(BlueprintReadOnly, Category = "Tutorial|Designer", meta = (BindWidgetOptional))
+	TObjectPtr<UCanvasPanel> Panel_ArmSpace = nullptr;
+
+	/**
+	 * @brief 回転計グループ（面部の円・回転計）を C++ が生成する正方形キャンバス
+	 * @note 一辺＝GaugeBoxSize 相当。面部の中心は GaugeCenterRatio の位置（針の軸）へ合わす。連続達成ドットと
+	 *       ラベルは通常コントロール（Image_StreakDotA/B・Text_GaugeLabel）なのでデザイナーで自由に置ける
+	 */
+	UPROPERTY(BlueprintReadOnly, Category = "Tutorial|Designer", meta = (BindWidgetOptional))
+	TObjectPtr<UCanvasPanel> Panel_GaugeSpace = nullptr;
+
+	/** @brief ペダル機体を C++ が生成して全面に広げる器（Overlay／Border／SizeBox など子を全面に広げるパネル。CanvasPanel でも可） */
+	UPROPERTY(BlueprintReadOnly, Category = "Tutorial|Designer", meta = (BindWidgetOptional))
+	TObjectPtr<UPanelWidget> Panel_PedalSpace = nullptr;
+
+	/** @brief 連続達成ドット 1（Image）。位置はデザイナー、点灯色だけ C++ が切替える */
+	UPROPERTY(BlueprintReadOnly, Category = "Tutorial|Designer", meta = (BindWidgetOptional))
+	TObjectPtr<UImage> Image_StreakDotA = nullptr;
+
+	/** @brief 連続達成ドット 2（Image） */
+	UPROPERTY(BlueprintReadOnly, Category = "Tutorial|Designer", meta = (BindWidgetOptional))
+	TObjectPtr<UImage> Image_StreakDotB = nullptr;
+
+	/** @brief 回転計の下のラベル（TextBlock） */
+	UPROPERTY(BlueprintReadOnly, Category = "Tutorial|Designer", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> Text_GaugeLabel = nullptr;
+
+	/** @brief 示範／練習モードバッジの器（Border）。ブラシ形状はそのままに地色（Tint）だけモードで切替える */
+	UPROPERTY(BlueprintReadOnly, Category = "Tutorial|Designer", meta = (BindWidgetOptional))
+	TObjectPtr<UBorder> Border_ModeBadge = nullptr;
+
+	/** @brief モードバッジの文字（TextBlock）。文字色はモードで切替える */
+	UPROPERTY(BlueprintReadOnly, Category = "Tutorial|Designer", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> Text_ModeBadge = nullptr;
+
+	/** @brief プロンプトカードの器（任意の Widget）。出現アニメの RenderTransform はここへ掛かる（Render Transform Pivot 0.5,0.5 推奨） */
+	UPROPERTY(BlueprintReadOnly, Category = "Tutorial|Designer", meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> Panel_PromptCard = nullptr;
+
+	/** @brief プロンプトカードの見出し（TextBlock）。色はトーンで切替える */
+	UPROPERTY(BlueprintReadOnly, Category = "Tutorial|Designer", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> Text_PromptHeadline = nullptr;
+
+	/** @brief プロンプトカードの説明文（TextBlock）。色は触らない */
+	UPROPERTY(BlueprintReadOnly, Category = "Tutorial|Designer", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> Text_PromptSubtitle = nullptr;
+
+	/** @brief 散開する装飾円点 1（Image）。基準位置はデザイナー、散開は RenderTranslation だけで動かす */
+	UPROPERTY(BlueprintReadOnly, Category = "Tutorial|Designer", meta = (BindWidgetOptional))
+	TObjectPtr<UImage> Image_SparkDot1 = nullptr;
+
+	/** @brief 散開する装飾円点 2（Image） */
+	UPROPERTY(BlueprintReadOnly, Category = "Tutorial|Designer", meta = (BindWidgetOptional))
+	TObjectPtr<UImage> Image_SparkDot2 = nullptr;
+
+	/** @brief 散開する装飾円点 3（Image） */
+	UPROPERTY(BlueprintReadOnly, Category = "Tutorial|Designer", meta = (BindWidgetOptional))
+	TObjectPtr<UImage> Image_SparkDot3 = nullptr;
+
 	// ==================== 自己構築ウィジェット参照 ====================
 
-	/** @brief ルート全面キャンバス */
+	/** @brief ルート全面キャンバス（ネイティブ回帰＝自己構築／Designer 結び付け＝ルートが CanvasPanel のときそれを指す。動的部品の代替先として使う） */
 	UPROPERTY(Transient)
 	TObjectPtr<UCanvasPanel> RootCanvas = nullptr;
 
@@ -415,9 +575,9 @@ protected:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> ModeBadgeText = nullptr;
 
-	/** @brief プロンプトカードの器（出現アニメの変換はここへ掛ける） */
+	/** @brief プロンプトカードの器（出現アニメの変換はここへ掛ける。ネイティブ回帰＝SizeBox／Designer 結び付け＝Panel_PromptCard） */
 	UPROPERTY(Transient)
-	TObjectPtr<USizeBox> PromptCardBox = nullptr;
+	TObjectPtr<UWidget> PromptCardRoot = nullptr;
 
 	/** @brief プロンプトカードの影 */
 	UPROPERTY(Transient)
@@ -875,6 +1035,15 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tutorial|Widgets")
 	TSubclassOf<UArmGuideWidget> ArmGuideClass = nullptr;
 
+	// ==================== デザイナー預覧 ====================
+
+	/**
+	 * @brief デザイナーで出す表示サンプル（エディタの預覧インスタンスだけで適用。ゲーム中は読まない）
+	 * @note Class Defaults で切り替えると WBP デザイナーとレベルビューポートの預覧が段の見本・練習・通過の姿になる
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tutorial|Preview")
+	ETutorialPanelPreview PreviewMode = ETutorialPanelPreview::None;
+
 	// ==================== 内部状態（表示だけを覚える） ====================
 
 	/** @brief 適用中の等倍率（描画寸法 ÷ 設計寸法） */
@@ -948,4 +1117,32 @@ protected:
 
 	/** @brief モードバッジの現在モード（true=見本／false=練習） */
 	bool bModeBadgeDemo = true;
+
+	// ==================== Designer 結び付けの内部状態 ====================
+
+	/** @brief 子 WBP の Designer 木に結び付いているか（false＝ネイティブ自己構築） */
+	bool bDesignerLayout = false;
+
+	/** @brief Designer の動的部品を生成し、通常コントロールの可視状態を覚えたか */
+	bool bDesignerComponentsCreated = false;
+
+	/** @brief Designer の通常コントロールの、結び付け時点の可視状態（表示時に元へ戻すため。キーは弱参照） */
+	TMap<TWeakObjectPtr<UWidget>, ESlateVisibility> DesignerOriginalVisibility;
+
+	/** @brief 前回レイアウトに使った腕スペースの実寸 [px]（変わったときだけ配置し直す） */
+	FVector2D LastDesignerArmSpaceSize = FVector2D::ZeroVector;
+
+	/** @brief 前回レイアウトに使った回転計スペースの実寸 [px] */
+	FVector2D LastDesignerGaugeSpaceSize = FVector2D::ZeroVector;
+
+	/** @brief 動的部品の行き先が無くて警告ログを出したか（腕／回転計で 1 回ずつ） */
+	bool bDesignerArmSpaceWarningLogged = false;
+
+	/** @brief 最後に適用した表示サンプル（デザイナーで PreviewMode が変わったときだけやり直す） */
+	ETutorialPanelPreview LastAppliedPreview = ETutorialPanelPreview::None;
+
+#if WITH_EDITOR
+	/** @brief デザイナー用 Ticker のハンドル（AddTicker の戻り値＝弱参照ハンドル。二重登録防止・解除用） */
+	FTSTicker::FDelegateHandle DesignTickerHandle;
+#endif
 };
