@@ -11,10 +11,12 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "InputAction.h"
 #include "Kismet/GameplayStatics.h"
+#include "Lee/Actor/FishingTutorialPanelActor.h"
 #include "Lee/component/ArmTrackerBridgeComponent.h"
 #include "Lee/component/BicycleBridgeComponent.h"
 #include "Lee/component/HandHeightDetectorComponent.h"
@@ -330,6 +332,12 @@ void AFishingTutorialGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	ReleaseRestartInput();
 
 	// パネルの後始末（Widget を外して参照を切る。所有 Player より先に残さない）
+	// レベル側のパネル Actor に載せたときはそちらから外す（Actor 自体はレベルのものなので残す）
+	if (LevelPanelActorRef)
+	{
+		LevelPanelActorRef->SetTutorialWidget(nullptr);
+		LevelPanelActorRef = nullptr;
+	}
 	if (TutorialPanel)
 	{
 		TutorialPanel->SetWidget(nullptr);
@@ -1775,16 +1783,73 @@ void AFishingTutorialGameMode::HandleRestartKey()
 
 // ==================== パネル ====================
 
+AFishingTutorialPanelActor* AFishingTutorialGameMode::FindLevelPanelActor(const FVector& InCameraLocation)
+{
+	// レベルに置かれたパネル Actor を集める（チュートリアル対象 On のものだけ）
+	TArray<AFishingTutorialPanelActor*> Candidates;
+	for (AFishingTutorialPanelActor* PanelActor : TActorRange<AFishingTutorialPanelActor>(GetWorld()))
+	{
+		if (PanelActor && PanelActor->IsEnabledForTutorial())
+		{
+			Candidates.Add(PanelActor);
+		}
+	}
+
+	if (Candidates.Num() == 0)
+	{
+		return nullptr;
+	}
+	if (Candidates.Num() == 1)
+	{
+		return Candidates[0];
+	}
+
+	// 候補が複数：並び順を 1 つの規則で決める（PreferredPanelActorId に一致 → カメラへの距離の厳密な大小 → 名前）。
+	// 同じ PanelId が複数あっても距離と名前で一意に決まり、距離の比較に許容誤差を使わない
+	const auto IsPreferred = [this](const AFishingTutorialPanelActor& InActor) -> bool
+	{
+		return PreferredPanelActorId != NAME_None && InActor.GetPanelId() == PreferredPanelActorId;
+	};
+	Candidates.Sort([&InCameraLocation, &IsPreferred](const AFishingTutorialPanelActor& A, const AFishingTutorialPanelActor& B)
+	{
+		const bool bPreferredA = IsPreferred(A);
+		const bool bPreferredB = IsPreferred(B);
+		if (bPreferredA != bPreferredB)
+		{
+			return bPreferredA;
+		}
+		const double DistA = FVector::DistSquared(InCameraLocation, A.GetActorLocation());
+		const double DistB = FVector::DistSquared(InCameraLocation, B.GetActorLocation());
+		if (DistA != DistB)
+		{
+			return DistA < DistB;
+		}
+		return A.GetName() < B.GetName();
+	});
+
+	// 全候補と選択結果を Warning で 1 回出す
+	FString CandidateSummary;
+	for (const AFishingTutorialPanelActor* PanelActor : Candidates)
+	{
+		CandidateSummary += FString::Printf(TEXT(" [%s Id=%s 距離=%.0fcm]"),
+			*PanelActor->GetName(), *PanelActor->GetPanelId().ToString(),
+			FVector::Dist(InCameraLocation, PanelActor->GetActorLocation()));
+	}
+	const bool bChosenByPreferredId = IsPreferred(*Candidates[0]);
+	UE_LOG(LogFishing, Warning, TEXT("[Tutorial] レベルにパネル Actor が %d 個あります。%s を選びます（%s。規則: PreferredPanelActorId=%s の一致 → カメラへの距離 → 名前）:%s"),
+		Candidates.Num(), *Candidates[0]->GetName(),
+		bChosenByPreferredId ? TEXT("PreferredPanelActorId が一致") : TEXT("カメラに最も近い"),
+		*PreferredPanelActorId.ToString(), *CandidateSummary);
+
+	return Candidates[0];
+}
+
 void AFishingTutorialGameMode::SetupPanel(APlayerController* InPlayerController)
 {
 	if (!InPlayerController || !PanelRoot || !TutorialPanel)
 	{
 		return;
 	}
-
-	// AInfo 由来の GameMode Actor は構築時に非表示（SetHidden(true)）のため、
-	// 世界空間パネルを描画させるにはここで明示的に表示へ戻す
-	SetActorHiddenInGame(false);
 
 	// 「初期 yaw で固定」: 所有済み Pawn のカメラ コンポーネントの位置と yaw だけを使い、
 	// 以後は頭に追従させない（カメラ コンポーネントが無い場合のみ CameraManager へフォールバック）
@@ -1807,41 +1872,86 @@ void AFishingTutorialGameMode::SetupPanel(APlayerController* InPlayerController)
 			CameraManager->GetCameraViewPoint(CameraLocation, CameraRotation);
 		}
 	}
-	const FRotator YawOnlyRotation(0.0f, CameraRotation.Yaw, 0.0f);
-	const FVector PanelLocation = CameraLocation + YawOnlyRotation.Vector() * PanelDistanceAhead;
 
-	// GameMode 側は移動系 Actor API が非公開のため、根コンポーネント経由で配置する。
-	// デスクトップ練習モードは拡大率を上げ、垂直オフセットを 0 にしてカメラ高さの中央へ置く。
-	// 実機モードは従来どおりの空間寸法とオフセットを使う
-	PanelRoot->SetWorldLocationAndRotation(PanelLocation, YawOnlyRotation);
-	const float AppliedWorldScale = IsDeviceMode() ? PanelWorldScale : DesktopPanelWorldScale;
-	const float AppliedOffsetUp = IsDeviceMode() ? PanelOffsetUp : 0.0f;
-	TutorialPanel->SetRelativeLocation(FVector(0.0f, 0.0f, AppliedOffsetUp));
-	TutorialPanel->SetRelativeRotation(FRotator(0.0f, 180.0f, 0.0f));
-	TutorialPanel->SetRelativeScale3D(FVector(AppliedWorldScale));
-	TutorialPanel->SetDrawSize(PanelDrawSize);
-	// 全面ハイライトの白飛びを抑えるため、パネル全体を色乗算でわずかに暗くする（透過はさせない）
-	TutorialPanel->SetTintColorAndOpacity(FLinearColor(PanelBrightnessMultiplier, PanelBrightnessMultiplier, PanelBrightnessMultiplier, 1.0f));
-	// 描画されない間も Widget の Tick を止めない（描画寸法が変わったときのレイアウト追従を続けるため）
-	TutorialPanel->SetTickWhenOffscreen(true);
+	// --- レベルに置いたパネル Actor を優先する（Transform・描画寸法・明るさはレベルで編集された値をそのまま使う） ---
+	AFishingTutorialPanelActor* LevelPanel = bPreferLevelPanelActor ? FindLevelPanelActor(CameraLocation) : nullptr;
 
 	// Widget は正式 Pawn を所有するローカル PlayerController から生成する（PlayerContext 規約）。
 	// 中に埋め込む回転計が所有 PlayerController から正式 Pawn を見えるようになる
-	const TSubclassOf<UFishingTutorialPanelWidget> WidgetClass =
+	TSubclassOf<UFishingTutorialPanelWidget> WidgetClass =
 		PanelWidgetClass.Get() ? PanelWidgetClass.Get() : UFishingTutorialPanelWidget::StaticClass();
+	if (LevelPanel && LevelPanel->ShouldUseOwnWidgetClass())
+	{
+		if (UClass* AuthoredClass = LevelPanel->GetAuthoredWidgetClass())
+		{
+			if (AuthoredClass->IsChildOf(UFishingTutorialPanelWidget::StaticClass()))
+			{
+				WidgetClass = AuthoredClass;
+			}
+			else
+			{
+				UE_LOG(LogFishing, Warning, TEXT("[Tutorial] パネル Actor %s の Widget クラス %s はチュートリアル パネル Widget ではないため GameMode 側のクラスを使います"),
+					*LevelPanel->GetName(), *AuthoredClass->GetPathName());
+			}
+		}
+	}
+
 	PanelWidget = CreateWidget<UFishingTutorialPanelWidget>(InPlayerController, WidgetClass);
 	if (!PanelWidget)
 	{
 		UE_LOG(LogFishing, Warning, TEXT("[Tutorial] チュートリアル パネル Widget の生成に失敗しました"));
 		return;
 	}
-	TutorialPanel->SetWidget(PanelWidget);
+
+	FVector2D DrawSize = PanelDrawSize;
+	if (LevelPanel)
+	{
+		// レベル側の Actor へ載せる（GameMode 自身のパネルは非表示のまま）
+		LevelPanelActorRef = LevelPanel;
+		DrawSize = LevelPanel->GetDrawSize();
+		LevelPanel->SetTutorialWidget(PanelWidget);
+	}
+	else
+	{
+		// --- 従来のカメラ相対配置（レベルにパネル Actor が無いとき） ---
+		// AInfo 由来の GameMode Actor は構築時に非表示（SetHidden(true)）のため、
+		// 世界空間パネルを描画させるにはここで明示的に表示へ戻す
+		SetActorHiddenInGame(false);
+
+		const FRotator YawOnlyRotation(0.0f, CameraRotation.Yaw, 0.0f);
+		const FVector PanelLocation = CameraLocation + YawOnlyRotation.Vector() * PanelDistanceAhead;
+
+		// GameMode 側は移動系 Actor API が非公開のため、根コンポーネント経由で配置する。
+		// デスクトップ練習モードは拡大率を上げ、垂直オフセットを 0 にしてカメラ高さの中央へ置く。
+		// 実機モードは従来どおりの空間寸法とオフセットを使う
+		PanelRoot->SetWorldLocationAndRotation(PanelLocation, YawOnlyRotation);
+		const float AppliedWorldScale = IsDeviceMode() ? PanelWorldScale : DesktopPanelWorldScale;
+		const float AppliedOffsetUp = IsDeviceMode() ? PanelOffsetUp : 0.0f;
+		TutorialPanel->SetRelativeLocation(FVector(0.0f, 0.0f, AppliedOffsetUp));
+		TutorialPanel->SetRelativeRotation(FRotator(0.0f, 180.0f, 0.0f));
+		TutorialPanel->SetRelativeScale3D(FVector(AppliedWorldScale));
+		TutorialPanel->SetDrawSize(PanelDrawSize);
+		// 全面ハイライトの白飛びを抑えるため、パネル全体を色乗算でわずかに暗くする（透過はさせない）
+		TutorialPanel->SetTintColorAndOpacity(FLinearColor(PanelBrightnessMultiplier, PanelBrightnessMultiplier, PanelBrightnessMultiplier, 1.0f));
+		// 描画されない間も Widget の Tick を止めない（描画寸法が変わったときのレイアウト追従を続けるため）
+		TutorialPanel->SetTickWhenOffscreen(true);
+		TutorialPanel->SetWidget(PanelWidget);
+
+		UE_LOG(LogFishing, Display, TEXT("[Tutorial] パネルをカメラ相対で配置しました（レベルにパネル Actor が無いため）: 距離=%.0fcm 寸法=%.0fx%.0fpx x%.2f Widget=%s"),
+			PanelDistanceAhead, PanelDrawSize.X, PanelDrawSize.Y, AppliedWorldScale, *PanelWidget->GetClass()->GetPathName());
+	}
 
 	// 生成直後に描画寸法でレイアウトを決めておく（Slate 側の Tick を待たない）
-	PanelWidget->ApplyLayout(PanelDrawSize);
+	PanelWidget->ApplyLayout(DrawSize);
 
-	UE_LOG(LogFishing, Display, TEXT("[Tutorial] パネルを配置しました: 距離=%.0fcm 寸法=%.0fx%.0fpx x%.2f Widget=%s"),
-		PanelDistanceAhead, PanelDrawSize.X, PanelDrawSize.Y, AppliedWorldScale, *PanelWidget->GetClass()->GetPathName());
+	if (LevelPanel)
+	{
+		// 倍率はパネル WidgetComponent 側の相対倍率（Actor の Transform は根 SceneComponent の位置・向きのみ）
+		UE_LOG(LogFishing, Display, TEXT("[Tutorial] レベル配置のパネル Actor を使いました: %s 位置=%s 寸法=%.0fx%.0fpx 倍率=%.2f Widget=%s"),
+			*LevelPanel->GetName(), *LevelPanel->GetActorLocation().ToCompactString(), DrawSize.X, DrawSize.Y,
+			LevelPanel->PanelWidgetComponent ? static_cast<float>(LevelPanel->PanelWidgetComponent->GetComponentScale().X) : 1.0f,
+			*PanelWidget->GetClass()->GetPathName());
+	}
 }
 
 // ==================== 音 ====================

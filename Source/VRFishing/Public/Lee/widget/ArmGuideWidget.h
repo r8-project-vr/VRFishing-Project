@@ -4,6 +4,9 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+// 2026.12.02 Lee startーーー デザイナー用プレビュー腕 slot のアンカー保持 ーーー
+#include "Widgets/Layout/Anchors.h"
+// 2026.12.02 Lee endーーー
 #include "Lee/component/FishingStateHandUpDown.h"
 #include "ArmGuideWidget.generated.h"
 
@@ -143,16 +146,21 @@ public:
 	FArmGuideInput GetLastInput() const { return LastInput; }
 
 	/**
-	 * @brief WBP デザイナー用テンプレート（ArmGuidePreview／ArmGuidePreviewText）のレイアウトを実
+	 * @brief WBP デザイナー用テンプレート（ArmGuidePreview／ArmGuidePreviewText／ArmGuidePreviewSolid）のレイアウトを実
 	 *        ウィジェットへ複写する（WBP の現在設定が優先。テンプレート無し時は既定レイアウトを保持）。
 	 * @param PreviewPanel プレビュー用 Border。slot レイアウト（アンカー・位置寸法・アライメント）と
 	 *                     padding を実パネルへ写す。無指定ならパネルは触らない
 	 * @param PreviewText  プレビュー用 TextBlock。slot レイアウトを文字エリア（PromptBox）へ写す。
 	 *                     無指定なら文字エリアは触らない。プレビューの文言自体は複写しない
+	 * @param PreviewArm   プレビュー用の腕 Image（ArmGuidePreviewSolid 相当。実線が無ければ破線でもよい）。
+	 *                     2026.12.02 追加。その Canvas slot（アンカー・位置・寸法・アライメント）を実腕 2 枚へ写し、
+	 *                     アライメントを回転軸 UV としても使う（定位点＝回転軸）。無指定・複写元の階層が
+	 *                     PreviewPanel の内容キャンバス直下でない・値が無効のときは腕 2 枚を触らない（既定レイアウト）。
+	 *                     プレビューの描画角・brush・ZOrder は複写しない（描画角は実データで毎フレーム決まる）
 	 * @note CreateWidget 直後に 1 回呼ぶ想定。毎フレームの再計算・上書きは行わない。
 	 *       BP からの呼び出しを想定しないため UFUNCTION にはしない。
 	 */
-	void ApplyDesignerTemplate(const UBorder* PreviewPanel, const UTextBlock* PreviewText);
+	void ApplyDesignerTemplate(const UBorder* PreviewPanel, const UTextBlock* PreviewText, const UImage* PreviewArm = nullptr);
 
 	// 2026.12.01 Lee startーーー 親 Widget への埋め込み（チュートリアルパネル用） ーーー
 	/**
@@ -232,7 +240,10 @@ protected:
 	 * @brief 腕の表示高さ（デザインキャンバス px。幅は原図の縦横比 958/1642 から自動算出し引き伸ばさない）。
 	 * @note 2026-10-28 に約 20% 拡大（135→162）。回転軸 UV・配置座標・角度写像は不変で、
 	 *       実線／破線の 2 枚がこの高さを共用する。拡大後の全回転範囲での見え方（はみ出し等）は
-	 *       旧 135 の包囲計算をそのまま適用できないため、PIE での目視確認待ち
+	 *       旧 135 の包囲計算をそのまま適用できないため、PIE での目視確認待ち。
+	 *       2026.12.02：WBP のプレビュー腕 slot が複写されたときは縦横とも DesignerArmSize を優先し、
+	 *       この値は複写した slot の高さに合わせて更新される（GetArmSweep の半径計算との整合を保つため）。
+	 *       テンプレートが無い旧資産のときだけこの既定値がそのまま使われる
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ArmGuide|Layout", meta = (ClampMin = "16.0"))
 	float ArmDisplayHeight = 162.0f;
@@ -254,6 +265,9 @@ protected:
 	/**
 	 * @brief 回転軸の UV（原図 alpha 下端円弧の最小二乗フィット中心）。
 	 * @note v3 の pivot は使わず原図から再フィットした値（Saved/Codex/arm-source-acceptance.json）。
+	 *       2026.12.02：WBP のプレビュー腕 slot が複写されたときはその slot アライメントで上書きされる
+	 *       （slot の定位点と描画変換の回転中心を同じ値にして「定位点＝回転軸」を保つ）。
+	 *       テンプレートが無い旧資産のときだけこの既定値がそのまま使われる
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ArmGuide|Rotation")
 	FVector2D ArmPivotUV = FVector2D(0.5328015f, 0.9102468f);
@@ -262,6 +276,8 @@ protected:
 	 * @brief pivot を置くパネル内容領域座標（左上基準・padding 後の GuideCanvas 内 px）。
 	 * @note 既定 (32,112) は「表示高 135 で 25〜125 度全角度の alpha 包囲範囲が
 	 *       内容 504x192／左側アクション領域に収まる」実測計算に基づく（Codex レビュー 2026-10-21）。
+	 *       2026.12.02：WBP のプレビュー腕 slot が複写されたときはその slot 位置で上書きされる。
+	 *       テンプレートが無い旧資産のときだけこの既定値がそのまま使われる
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ArmGuide|Rotation")
 	FVector2D ArmPivotPosition = FVector2D(32.0f, 112.0f);
@@ -333,6 +349,28 @@ private:
 	 * @param bVisible 可視化するか（false で Collapsed）
 	 */
 	void ApplyTextIfChanged(UTextBlock* Text, const FText& NewText, bool bVisible);
+
+	// 2026.12.02 Lee startーーー デザイナー用プレビュー腕の slot 複写 ーーー
+	/**
+	 * @brief プレビュー腕 Image の Canvas slot（アンカー・位置・寸法・アライメント）を読み取り、
+	 *        実腕 2 枚の slot へ反映する（ApplyDesignerTemplate から呼ぶ）。
+	 * @param PreviewArm   プレビュー腕 Image（実線または破線）
+	 * @param PreviewPanel プレビュー用 Border（座標系の対応確認に使う）
+	 * @return 複写できたら true。複写元が無い・階層が一致しない・値が無効のときは false（腕は既定のまま）
+	 * @note 実行時の GuideCanvas は PanelBorder の内容キャンバスなので、複写元も PreviewPanel の
+	 *       内容キャンバス直下でなければ座標系がずれる。その場合は複写しない（デザイナーと PIE を同じ
+	 *       レイアウト源にする趣旨上、中途半端な複写より既定値への退避を優先する）。
+	 *       プレビューの描画角（デザイナー示意用の 90／55 度等）は読まず、実腕の角度は毎フレームの
+	 *       実データで決まる（ApplyGuideInput）。brush・ZOrder も複写しない
+	 */
+	bool ApplyDesignerArmLayout(const UImage* PreviewArm, const UBorder* PreviewPanel);
+
+	/** @brief デザイナーのプレビュー腕 slot から読み取った表示寸法 [px]。(0,0)＝未適用（ArmDisplayHeight と原図縦横比から自動算出） */
+	FVector2D DesignerArmSize = FVector2D::ZeroVector;
+
+	/** @brief デザイナーのプレビュー腕 slot から読み取ったアンカー。未適用時は点アンカー (0,0) */
+	FAnchors DesignerArmAnchors = FAnchors(0.0f, 0.0f, 0.0f, 0.0f);
+	// 2026.12.02 Lee endーーー
 
 	// 2026.12.01 Lee startーーー 埋め込みレイアウトの内部処理 ーーー
 	/** @brief 覚えている埋め込みレイアウトを構築済み WidgetTree へ反映する（パネル全面化・文案畳み・腕 2 枚の再配置） */

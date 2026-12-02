@@ -274,7 +274,7 @@ void UArmGuideWidget::ApplyGuideInput(const FArmGuideInput& InInput)
 // 2026.10.21 Lee endーーー
 
 // 2026.10.22 Lee startーーー WBP テンプレート（デザイナー設定）の複写 ーーー
-void UArmGuideWidget::ApplyDesignerTemplate(const UBorder* PreviewPanel, const UTextBlock* PreviewText)
+void UArmGuideWidget::ApplyDesignerTemplate(const UBorder* PreviewPanel, const UTextBlock* PreviewText, const UImage* PreviewArm)
 {
 	if (!PanelBorder || !PromptBox)
 	{
@@ -308,6 +308,13 @@ void UArmGuideWidget::ApplyDesignerTemplate(const UBorder* PreviewPanel, const U
 		}
 	}
 
+	// ---- 腕 2 枚：プレビュー腕 Image の slot（アンカー・位置・寸法・アライメント）を複写する。
+	//      パネル padding 複写の後に行う（座標系が揃ってから位置を写すため）。
+	//      複写できないときは既定レイアウトのまま（ApplyDesignerArmLayout 内で判定・警告） ----
+	// 2026.12.02 Lee startーーー デザイナーと PIE の腕レイアウト源を同一にする ーーー
+	ApplyDesignerArmLayout(PreviewArm, PreviewPanel);
+	// 2026.12.02 Lee endーーー
+
 	/**
 	 * @brief 提示文を領域幅で折り返すための水平幅だけの調整。
 	 * @note VerticalBox 子項目の水平配置を Fill へ変える（HAlign_Center のままだと項目が内容幅へ
@@ -325,6 +332,74 @@ void UArmGuideWidget::ApplyDesignerTemplate(const UBorder* PreviewPanel, const U
 	}
 }
 // 2026.10.22 Lee endーーー
+
+// 2026.12.02 Lee startーーー デザイナー用プレビュー腕の slot 複写 ーーー
+bool UArmGuideWidget::ApplyDesignerArmLayout(const UImage* PreviewArm, const UBorder* PreviewPanel)
+{
+	// 複写元・複写先のいずれかが欠けているときは何もしない（既定レイアウトのまま）
+	if (!PreviewArm || !PreviewPanel || !SolidArmImage || !DashedArmImage || !GuideCanvas)
+	{
+		return false;
+	}
+
+	// ---- 座標系の対応確認 ----
+	// 実行時の腕 2 枚は GuideCanvas（＝PanelBorder の内容キャンバス）直下にいる。複写元も
+	// PreviewPanel の内容キャンバス直下でなければ、同じ Position でも表示位置がずれるため複写しない。
+	// （プレビュー腕は ArmGuidePreviewSolid／ArmGuidePreviewDashed のいずれも同じ前提）
+	const UCanvasPanel* PreviewCanvas = Cast<UCanvasPanel>(PreviewArm->GetParent());
+	if (!PreviewCanvas || PreviewCanvas->GetParent() != PreviewPanel)
+	{
+		UE_LOG(LogFishing, Warning, TEXT("[ArmGuide] プレビュー腕 %s が ArmGuidePreview の内容キャンバス直下にないため腕レイアウトは複写しません（既定レイアウトを使用）"), *PreviewArm->GetName());
+		return false;
+	}
+
+	// ---- slot 値の読み取り ----
+	const UCanvasPanelSlot* PreviewSlot = Cast<UCanvasPanelSlot>(PreviewArm->Slot);
+	if (!PreviewSlot)
+	{
+		UE_LOG(LogFishing, Warning, TEXT("[ArmGuide] プレビュー腕 %s に Canvas slot が無いため腕レイアウトは複写しません（既定レイアウトを使用）"), *PreviewArm->GetName());
+		return false;
+	}
+	const FAnchors   Anchors   = PreviewSlot->GetAnchors();
+	const FVector2D  Position  = PreviewSlot->GetPosition();
+	const FVector2D  Size      = PreviewSlot->GetSize();
+	// アライメントは slot の定位点と描画変換の回転中心を兼ねる（定位点＝回転軸）ため、原図内の pivot である 0〜1 に収まること
+	const FVector2D  Alignment = PreviewSlot->GetAlignment();
+
+	// ---- 値の検証（無効なら中途半端に複写せず既定のまま退避） ----
+	if (!FMath::IsFinite(Position.X) || !FMath::IsFinite(Position.Y))
+	{
+		UE_LOG(LogFishing, Warning, TEXT("[ArmGuide] プレビュー腕 %s の位置が無効 (%s) のため腕レイアウトは複写しません"), *PreviewArm->GetName(), *Position.ToString());
+		return false;
+	}
+	if (!FMath::IsFinite(Size.X) || !FMath::IsFinite(Size.Y) || Size.X <= 0.0f || Size.Y <= 0.0f)
+	{
+		UE_LOG(LogFishing, Warning, TEXT("[ArmGuide] プレビュー腕 %s の寸法が無効 (%s) のため腕レイアウトは複写しません"), *PreviewArm->GetName(), *Size.ToString());
+		return false;
+	}
+	if (!FMath::IsFinite(Alignment.X) || !FMath::IsFinite(Alignment.Y) || Alignment.X < 0.0f || Alignment.X > 1.0f || Alignment.Y < 0.0f || Alignment.Y > 1.0f)
+	{
+		UE_LOG(LogFishing, Warning, TEXT("[ArmGuide] プレビュー腕 %s のアライメントが 0〜1 の範囲外 (%s) のため腕レイアウトは複写しません"), *PreviewArm->GetName(), *Alignment.ToString());
+		return false;
+	}
+
+	// ---- 反映：設定値メンバへ書き込み、実腕 2 枚の slot を同寸・同位置・同 pivot で再構築する ----
+	DesignerArmSize    = Size;
+	DesignerArmAnchors = Anchors;
+	ArmPivotPosition   = Position;
+	ArmPivotUV         = Alignment;
+	// GetArmSweep の半径（ArmPivotUV.Y × ArmDisplayHeight）が実寸法に一致するよう表示高さも合わせる
+	ArmDisplayHeight   = Size.Y;
+
+	ApplyArmImageSlot(DashedArmImage, 0);
+	ApplyArmImageSlot(SolidArmImage, 1);
+
+	UE_LOG(LogFishing, Log, TEXT("[ArmGuide] プレビュー腕 %s の slot を複写: Size=%s Pos=%s Align=%s Anchors=(%s..%s)"),
+		*PreviewArm->GetName(), *Size.ToString(), *Position.ToString(), *Alignment.ToString(),
+		*Anchors.Minimum.ToString(), *Anchors.Maximum.ToString());
+	return true;
+}
+// 2026.12.02 Lee endーーー
 
 // 2026.10.21 Lee startーーー WidgetTree 構築の実体 ーーー
 namespace
@@ -457,16 +532,25 @@ void UArmGuideWidget::ApplyArmImageSlot(UImage* ArmImage, int32 ZOrder)
 			SourceH = TexH;
 		}
 	}
-	const float ArmWidth = ArmDisplayHeight * (SourceW / SourceH);
+	// 2026.12.02 Lee startーーー デザイナーのプレビュー腕 slot の寸法を最優先にする ーーー
+	// 複写済み（DesignerArmSize が有効）なら縦横ともその値を使い、デザイナーでの寸法調整が
+	// PIE でそのまま生きる。未複写時は従来どおり表示高さから縦横比で自動算出する
+	FVector2D ArmSize = DesignerArmSize;
+	if (ArmSize.X <= 0.0f || ArmSize.Y <= 0.0f)
+	{
+		ArmSize = FVector2D(ArmDisplayHeight * (SourceW / SourceH), ArmDisplayHeight);
+	}
+	// 2026.12.02 Lee endーーー
 
 	UCanvasPanelSlot* ArmSlot = GuideCanvas->AddChildToCanvas(ArmImage);
 	// 点アンカー(0,0)＋位置＝内容領域内の pivot 座標。アライメントを pivot UV にすると
 	// フィット中心がその座標へ固定され、25〜125 度の全回転で alpha 包囲計算どおりの
-	// 範囲に収まる（実線・破線とも同一 pivot で形が一致する）
-	ArmSlot->SetAnchors(FAnchors(0.0f, 0.0f, 0.0f, 0.0f));
+	// 範囲に収まる（実線・破線とも同一 pivot で形が一致する）。
+	// 2026.12.02：アンカーはプレビュー腕 slot から複写した値（未複写時は点アンカー (0,0)）
+	ArmSlot->SetAnchors(DesignerArmAnchors);
 	ArmSlot->SetAlignment(ArmPivotUV);
 	ArmSlot->SetPosition(ArmPivotPosition);
-	ArmSlot->SetSize(FVector2D(ArmWidth, ArmDisplayHeight));
+	ArmSlot->SetSize(ArmSize);
 	ArmSlot->SetZOrder(ZOrder);
 
 	// 描画変換の回転中心も同じ pivot へ揃える
@@ -537,6 +621,12 @@ void UArmGuideWidget::ApplyEmbeddedLayout(const FArmGuideEmbeddedLayout& InLayou
 	// 腕 2 枚の寸法・配置の元になる設定値を上書きする（ApplyArmImageSlot が参照する）
 	ArmDisplayHeight = FMath::Max(InLayout.ArmDisplayHeight, 1.0f);
 	ArmPivotPosition = InLayout.ArmPivotPosition;
+	// 2026.12.02 Lee startーーー 埋め込み先の寸法を優先するためデザイナー複写値を解除 ーーー
+	// 埋め込みレイアウトでは親 Widget が腕の寸法・位置を決めるため、WBP プレビューから複写した
+	// 値が残っていると ApplyArmImageSlot がそれを優先してしまう。ここで未適用へ戻す
+	DesignerArmSize = FVector2D::ZeroVector;
+	DesignerArmAnchors = FAnchors(0.0f, 0.0f, 0.0f, 0.0f);
+	// 2026.12.02 Lee endーーー
 
 	// WidgetTree が未構築のときは触れない（BuildWidgetTree の末尾で反映される）
 	if (PanelBorder)
