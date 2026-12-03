@@ -47,6 +47,12 @@ protected:
 	/** @brief 初期化。自前描画の器として空のルートキャンバスだけ用意する（根が無いと描画されないため） */
 	virtual void NativeOnInitialized() override;
 
+	/**
+	 * @brief Slate ウィジェットの再構築。エディタの預覧では NativeOnInitialized が呼ばれないため、
+	 *        Super が根を読む前に根が無ければここで作る（冪等。ゲーム中は構築済みで何もしない）
+	 */
+	virtual TSharedRef<SWidget> RebuildWidget() override;
+
 	/** @brief 自前描画。回転軸のまわりに手先の軌道弧を一本の折れ線で描く */
 	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override;
 
@@ -64,6 +70,9 @@ public:
 	void SetStyle(const FLinearColor& InColor, float InThickness);
 
 private:
+	/** @brief 根（子を持たないキャンバス）が無ければ作る。NativeOnInitialized と RebuildWidget の両方から呼ぶ（冪等） */
+	void EnsureRootCanvas();
+
 	/** @brief 回転軸のローカル座標 */
 	FVector2D ArcPivot = FVector2D::ZeroVector;
 
@@ -102,6 +111,12 @@ protected:
 	/** @brief 初期化。自前描画の器として空のルートキャンバスだけ用意する（根が無いと描画されないため） */
 	virtual void NativeOnInitialized() override;
 
+	/**
+	 * @brief Slate ウィジェットの再構築。エディタの預覧では NativeOnInitialized が呼ばれないため、
+	 *        Super が根を読む前に根が無ければここで作る（冪等。ゲーム中は構築済みで何もしない）
+	 */
+	virtual TSharedRef<SWidget> RebuildWidget() override;
+
 	/** @brief 自前描画。角丸の実心矢印を外接矩形の幾何中心に描く */
 	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override;
 
@@ -113,6 +128,9 @@ public:
 	void SetStyle(const FLinearColor& InColor, float InCornerRoundness);
 
 private:
+	/** @brief 根（子を持たないキャンバス）が無ければ作る。NativeOnInitialized と RebuildWidget の両方から呼ぶ（冪等） */
+	void EnsureRootCanvas();
+
 	/** @brief 上向きか（false は下向き） */
 	bool bPointUp = true;
 
@@ -350,6 +368,14 @@ protected:
 
 	/** @brief 動的部品をキャンバスへ「全面」で載せる（Designer 結び付け専用。既に親があれば何もしない） */
 	static void AddDynamicFillChild(UCanvasPanel* InCanvas, UWidget* InChild, int32 InZOrder);
+
+	/**
+	 * @brief パネルへ載せた子の Slot が OverlaySlot なら全面（Fill／Fill・余白 0）にする
+	 * @param InChild 載せた子（Slot が OverlaySlot でなければ何もしない。Border／SizeBox は子を既定で全面に広げるため対象外）
+	 * @note UOverlaySlot は既定で Left／Top のため、子を持たない空キャンバスの自前描画 Widget が零寸法に割り当てられて
+	 *       描画されない（2026-12-03 追加。Panel_PedalSpace を Overlay にしたときの踏板機体）
+	 */
+	static void FillOverlaySlot(UWidget* InChild);
 
 	/** @brief エディタの預覧文脈か（WBP デザイナー＝ワールド無し、またはレベルエディタ＝非ゲームワールド）。ゲーム中は必ず false */
 	bool IsEditorPreviewContext() const;

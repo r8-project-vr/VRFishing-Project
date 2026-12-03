@@ -323,6 +323,14 @@ public:
 
 	/** @brief 針を 0 へ戻し未受信状態にする（練習のやり直しで測定基線をリセットするときに使う） */
 	void ResetNeedle();
+
+	/**
+	 * @brief エディタの預覧だけで描画キャッシュ（中心・半径・目盛り・弧・ラベル）を指定寸法で作り直す
+	 * @param InLocalSize この Widget に割り当てられたローカル寸法 [px]（CachedGeometry から読んだ値を渡すこと）
+	 * @note 預覧では Slate の Tick が走らず NativeTick のキャッシュ更新が動かないため、チュートリアル パネルの
+	 *       デザイナー用 Ticker から呼ぶ。ゲーム中は何もしない（正式は NativeTick のみ）
+	 */
+	void UpdatePreviewDrawCache(const FVector2D& InLocalSize);
 	// 2026.12.01 Lee endーーー
 
 private:
@@ -358,6 +366,13 @@ private:
 	/** @brief 描画キャッシュ（中心・半径・目盛り頂点・弧頂点・ラベル）を再構築する */
 	void RebuildDrawCache();
 
+	/**
+	 * @brief 描画キャッシュの更新判定（寸法・パラメータの変化時だけ RebuildDrawCache を呼ぶ）
+	 * @param InLocalSize この Widget のローカル寸法 [px]
+	 * @note NativeTick とエディタ預覧（UpdatePreviewDrawCache）の共通部
+	 */
+	void UpdateDrawCache(const FVector2f& InLocalSize);
+
 	/** @brief 描画パラメータの変化検出用ハッシュ（閾値・レンジ・形状パラメータ） */
 	uint32 ComputeDrawParamsHash() const;
 
@@ -381,6 +396,13 @@ private:
 
 	/** @brief 現在の判定状態に応じた針の色を返す（未受信時は NeedleColor） */
 	FLinearColor ResolveNeedleColor() const;
+
+	/**
+	 * @brief エディタの預覧（設計時間または非ゲームワールド）だけで針の値と角度を同期的に確定させる
+	 * @param InRPM 針へ出す値 [RPM]
+	 * @note 預覧では Slate の Tick が走らず NativeTick の平滑追従が動かないための代替。ゲーム中は何もしない（正式は従来どおり補間）
+	 */
+	void ApplyPreviewNeedleImmediate(float InRPM);
 
 	// ==================== 参照 ====================
 

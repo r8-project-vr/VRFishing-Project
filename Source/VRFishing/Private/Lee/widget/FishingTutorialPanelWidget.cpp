@@ -81,6 +81,23 @@ void UTutorialGuideTrackWidget::NativeOnInitialized()
 	Super::NativeOnInitialized();
 
 	// 根が無い Widget は描画されないため、子を持たないキャンバスを置く
+	EnsureRootCanvas();
+}
+
+TSharedRef<SWidget> UTutorialGuideTrackWidget::RebuildWidget()
+{
+	// エディタの預覧では有効な PlayerContext が無く NativeOnInitialized が呼ばれない。
+	// Super が根を読む前に根を保証する（冪等。ゲーム中は NativeOnInitialized 済みで何もしない）
+	if (!WidgetTree)
+	{
+		Initialize();
+	}
+	EnsureRootCanvas();
+	return Super::RebuildWidget();
+}
+
+void UTutorialGuideTrackWidget::EnsureRootCanvas()
+{
 	if (WidgetTree && !WidgetTree->RootWidget)
 	{
 		WidgetTree->RootWidget = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("TrackRoot"));
@@ -136,6 +153,23 @@ void UTutorialArrowGlyphWidget::NativeOnInitialized()
 	Super::NativeOnInitialized();
 
 	// 根が無い Widget は描画されないため、子を持たないキャンバスを置く
+	EnsureRootCanvas();
+}
+
+TSharedRef<SWidget> UTutorialArrowGlyphWidget::RebuildWidget()
+{
+	// エディタの預覧では有効な PlayerContext が無く NativeOnInitialized が呼ばれない。
+	// Super が根を読む前に根を保証する（冪等。ゲーム中は NativeOnInitialized 済みで何もしない）
+	if (!WidgetTree)
+	{
+		Initialize();
+	}
+	EnsureRootCanvas();
+	return Super::RebuildWidget();
+}
+
+void UTutorialArrowGlyphWidget::EnsureRootCanvas()
+{
 	if (WidgetTree && !WidgetTree->RootWidget)
 	{
 		WidgetTree->RootWidget = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("ArrowGlyphRoot"));
@@ -911,6 +945,18 @@ void UFishingTutorialPanelWidget::AddDynamicFillChild(UCanvasPanel* InCanvas, UW
 	}
 }
 
+void UFishingTutorialPanelWidget::FillOverlaySlot(UWidget* InChild)
+{
+	// OverlaySlot は既定で Left／Top のため、子を持たない自前描画 Widget が零寸法になる。全面へ広げる
+	//（Border／SizeBox など他の Slot は既定で全面に広げるため触らない）
+	if (UOverlaySlot* OverlaySlot = Cast<UOverlaySlot>(InChild ? InChild->Slot : nullptr))
+	{
+		OverlaySlot->SetHorizontalAlignment(HAlign_Fill);
+		OverlaySlot->SetVerticalAlignment(VAlign_Fill);
+		OverlaySlot->SetPadding(FMargin(0.0f));
+	}
+}
+
 bool UFishingTutorialPanelWidget::AreDesignerComponentsAttached() const
 {
 	const UWidgetTree* Tree = WidgetTree;
@@ -1098,6 +1144,7 @@ void UFishingTutorialPanelWidget::EnsureDesignerComponents()
 			else if (Panel_PedalSpace)
 			{
 				Panel_PedalSpace->AddChild(RpmGauge);
+				FillOverlaySlot(RpmGauge);
 			}
 			ApplyGaugeStyle();
 			RpmGauge->SetVisibility(ESlateVisibility::Collapsed);
@@ -1123,6 +1170,7 @@ void UFishingTutorialPanelWidget::EnsureDesignerComponents()
 				else
 				{
 					Panel_PedalSpace->AddChild(PedalTrainer);
+					FillOverlaySlot(PedalTrainer);
 				}
 			}
 			else if (GaugeCanvas)
@@ -1260,6 +1308,23 @@ bool UFishingTutorialPanelWidget::TickDesignTimeLayout(float InDeltaTime)
 			ApplyPreviewSample(PreviewMode);
 		}
 		UpdateDesignerDynamicLayout();
+
+		// 回転計を表示中のとき、デザイナーでは動かない回転計側の Tick の代わりに描画キャッシュ（目盛り・弧・針）を作らせる。
+		// 寸法は配置済みの CachedGeometry から読み、確定する前（1px 以下）は渡さない
+		if (RpmGauge && bGaugeStageShown && RpmGauge->GetVisibility() != ESlateVisibility::Collapsed)
+		{
+			const FVector2D GaugeSize = RpmGauge->GetCachedGeometry().GetLocalSize();
+			if (GaugeSize.X > 1.0 && GaugeSize.Y > 1.0)
+			{
+				RpmGauge->UpdatePreviewDrawCache(GaugeSize);
+			}
+		}
+
+		// ペダル機体も同じく GameMode の Tick が無いため、ここで純表示の回転だけ進める（見本の入力値は ApplyPreviewSample 済み）
+		if (PedalTrainer && bGaugeStageShown && PedalTrainer->GetVisibility() != ESlateVisibility::Collapsed)
+		{
+			PedalTrainer->AdvanceAnimation(InDeltaTime);
+		}
 	}
 	return true;
 }

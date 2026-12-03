@@ -62,6 +62,34 @@ void UArmGuideWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
 
+	// 腕 2 枚のブラシ（実線＝原図テクスチャ／破線＝マテリアル）
+	ApplyArmBrushes();
+
+	// 初回同期：途中生成でも現在入力（既定は Hidden）を即時反映する
+	ApplyGuideInput(LastInput);
+}
+
+TSharedRef<SWidget> UArmGuideWidget::RebuildWidget()
+{
+	// エディタの預覧（WBP デザイナー／レベルビューポート）では有効な PlayerContext が無いため
+	// NativeOnInitialized／NativeConstruct が呼ばれず、木が空のまま描画されない。
+	// 根が無ければ Super が根を読む前にここで組み立て、ブラシを用意して最後の入力を反映する（冪等）。
+	// ゲーム中は Initialize→NativeOnInitialized で構築済みのため何もしない（本編 HUD の経路は不変）
+	if (!WidgetTree)
+	{
+		Initialize();
+	}
+	if (WidgetTree && !WidgetTree->RootWidget)
+	{
+		BuildWidgetTree();
+		ApplyArmBrushes();
+		ApplyGuideInput(LastInput);
+	}
+	return Super::RebuildWidget();
+}
+
+void UArmGuideWidget::ApplyArmBrushes()
+{
 	// ---- 実線アーム：原図テクスチャをそのまま貼る（画素は無加工） ----
 	if (SolidArmImage)
 	{
@@ -89,9 +117,6 @@ void UArmGuideWidget::NativeConstruct()
 			UE_LOG(LogFishing, Warning, TEXT("[ArmGuide] M_ArmGuideDashed が未生成のため破線アームを非表示にします（scripts/import_arm_assets.py を実行してください）"));
 		}
 	}
-
-	// 初回同期：途中生成でも現在入力（既定は Hidden）を即時反映する
-	ApplyGuideInput(LastInput);
 }
 // 2026.10.21 Lee endーーー
 

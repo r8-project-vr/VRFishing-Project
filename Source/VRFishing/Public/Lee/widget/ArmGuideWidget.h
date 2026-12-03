@@ -130,6 +130,15 @@ protected:
 	/** @brief 生成時処理。原図テクスチャ／破線マテリアルを brush へ適用し初回表示を同期する */
 	virtual void NativeConstruct() override;
 
+	/**
+	 * @brief Slate ウィジェットの再構築。エディタの預覧では有効な PlayerContext が無く NativeOnInitialized／
+	 *        NativeConstruct が呼ばれないため、根が無ければ Super が根を読む前にここで木を組み立てる
+	 * @note 構築後は NativeConstruct と同じブラシ適用（ApplyArmBrushes）と最後の入力の反映（LastInput）を行う。
+	 *       冪等：ゲーム中は Initialize→NativeOnInitialized で構築済みのため何もせず、既存の経路（本編 HUD の
+	 *       ApplyDesignerTemplate によるレイアウト複写を含む）は不変
+	 */
+	virtual TSharedRef<SWidget> RebuildWidget() override;
+
 public:
 	// ==================== 入力 I/F（独立デモ可能） ====================
 
@@ -327,8 +336,14 @@ protected:
 private:
 	// ==================== 内部処理 ====================
 
-	/** @brief WidgetTree の構築（OnInitialized から 1 回だけ呼ぶ。RootWidget 未設定時のみ） */
+	/** @brief WidgetTree の構築（OnInitialized から 1 回だけ呼ぶ。RootWidget 未設定時のみ。エディタ預覧では RebuildWidget からも呼ぶ） */
 	void BuildWidgetTree();
+
+	/**
+	 * @brief 腕 2 枚のブラシを適用する（実線＝原図テクスチャ／破線＝同源 alpha の UI マテリアル）。
+	 * @note NativeConstruct と RebuildWidget（エディタ預覧）の共通部。アセット未導入時は警告を出して腕を非表示のままにする
+	 */
+	void ApplyArmBrushes();
 
 	/** @brief 腕 Image の Canvas スロット設定（同寸・同位置・同 pivot で 2 枚を重ねる） */
 	void ApplyArmImageSlot(UImage* ArmImage, int32 ZOrder);

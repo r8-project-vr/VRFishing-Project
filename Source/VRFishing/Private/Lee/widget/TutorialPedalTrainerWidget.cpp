@@ -344,6 +344,23 @@ void UTutorialPedalTrainerWidget::NativeOnInitialized()
 	Super::NativeOnInitialized();
 
 	// 根が無い Widget は描画されないため、子を持たないキャンバスを置く
+	EnsureRootCanvas();
+}
+
+TSharedRef<SWidget> UTutorialPedalTrainerWidget::RebuildWidget()
+{
+	// エディタの預覧では有効な PlayerContext が無く NativeOnInitialized が呼ばれない。
+	// Super が根を読む前に根を保証する（冪等。ゲーム中は NativeOnInitialized 済みで何もしない）
+	if (!WidgetTree)
+	{
+		Initialize();
+	}
+	EnsureRootCanvas();
+	return Super::RebuildWidget();
+}
+
+void UTutorialPedalTrainerWidget::EnsureRootCanvas()
+{
 	if (WidgetTree && !WidgetTree->RootWidget)
 	{
 		WidgetTree->RootWidget = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("PedalTrainerRoot"));
