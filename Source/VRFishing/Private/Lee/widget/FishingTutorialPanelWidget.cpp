@@ -17,6 +17,7 @@
 #include "Components/VerticalBoxSlot.h"
 #include "Containers/Ticker.h"
 #include "Engine/World.h"
+#include "Lee/Actor/FishingPromptData.h"
 #include "Lee/widget/ArmGuideWidget.h"
 #include "Lee/widget/RpmGaugeWidget.h"
 #include "Lee/widget/TutorialPedalTrainerWidget.h"
@@ -29,6 +30,11 @@
 
 namespace
 {
+	/** @brief デザイナーで配置された表示部品を識別する名前。 */
+	const FName DesignerArmName(TEXT("TutorialArm"));
+	const FName DesignerGaugeName(TEXT("TutorialGauge"));
+	const FName DesignerPedalName(TEXT("TutorialPedal"));
+
 	/**
 	 * @brief 円（半高さ半径の角丸矩形）を描くブラシを作る。塗りは白で作り、色はコントロール側で毎回乗せる
 	 * @param InOutlineColor 輪郭色（InOutlineWidth が 0 なら描かれない）
@@ -1035,8 +1041,24 @@ void UFishingTutorialPanelWidget::EnsureDesignerComponents()
 	SparkDot2 = Image_SparkDot2;
 	SparkDot3 = Image_SparkDot3;
 
+	/** @brief 既存の動的部品を外し、デザイナーの子とスロットはそのまま使う。 */
+	if (ArmGuide && ArmGuide->GetFName() != DesignerArmName)
+	{
+		ArmGuide->RemoveFromParent();
+	}
+	if (RpmGauge && RpmGauge->GetFName() != DesignerGaugeName)
+	{
+		RpmGauge->RemoveFromParent();
+	}
+	if (PedalTrainer && PedalTrainer->GetFName() != DesignerPedalName)
+	{
+		PedalTrainer->RemoveFromParent();
+	}
+	ArmGuide = Tree->FindWidget<UArmGuideWidget>(DesignerArmName);
+	RpmGauge = Tree->FindWidget<URpmGaugeWidget>(DesignerGaugeName);
+	PedalTrainer = Tree->FindWidget<UTutorialPedalTrainerWidget>(DesignerPedalName);
+
 	// 前回分の動的部品を捨てる
-	ArmGuide = nullptr;
 	GuideTrack = nullptr;
 	TargetLineImage = nullptr;
 	MarkerLowerImage = nullptr;
@@ -1044,8 +1066,6 @@ void UFishingTutorialPanelWidget::EnsureDesignerComponents()
 	ArrowBadge = nullptr;
 	ArrowGlyph = nullptr;
 	GaugeFaceBorder = nullptr;
-	RpmGauge = nullptr;
-	PedalTrainer = nullptr;
 
 	// 動的部品の行き先（名前付きキャンバス → 無ければルートキャンバス → それも無ければ省く）
 	RootCanvas = Cast<UCanvasPanel>(Tree->RootWidget);
@@ -1060,7 +1080,7 @@ void UFishingTutorialPanelWidget::EnsureDesignerComponents()
 	// --- 腕ガイド・軌道弧・目標線・端マーカー・方向矢印バッジ（腕スペース。Z順はネイティブ回帰と同じ） ---
 	if (ArmCanvas)
 	{
-		if (ArmGuideClass)
+		if (!ArmGuide && ArmGuideClass)
 		{
 			ArmGuide = CreateWidget<UArmGuideWidget>(this, ArmGuideClass);
 			AddDynamicFillChild(ArmCanvas, ArmGuide, 6);
@@ -1117,6 +1137,10 @@ void UFishingTutorialPanelWidget::EnsureDesignerComponents()
 		bDesignerArmSpaceWarningLogged = true;
 		UE_LOG(LogFishing, Warning, TEXT("[TutorialPanel] Panel_ArmSpace もルート CanvasPanel も無いため、腕の動的部品（腕ガイド・軌道弧・目標線・端マーカー・方向矢印）を描画できません: %s"), *GetPathNameSafe(this));
 	}
+	if (ArmGuide)
+	{
+		ArmGuide->ApplyGuideInput(FArmGuideInput());
+	}
 
 	// --- 回転計の面部と回転計（回転計スペース） ---
 	if (GaugeCanvas)
@@ -1129,7 +1153,7 @@ void UFishingTutorialPanelWidget::EnsureDesignerComponents()
 		}
 	}
 
-	if (RpmGaugeClass)
+	if (!RpmGauge && RpmGaugeClass)
 	{
 		// 実行時は所有 Player から生成する（回転計が正式 Pawn を見えるようにする）。エディタでは親 Widget から
 		const TSubclassOf<UUserWidget> GaugeClass = RpmGaugeClass;
@@ -1146,17 +1170,24 @@ void UFishingTutorialPanelWidget::EnsureDesignerComponents()
 				Panel_PedalSpace->AddChild(RpmGauge);
 				FillOverlaySlot(RpmGauge);
 			}
-			ApplyGaugeStyle();
-			RpmGauge->SetVisibility(ESlateVisibility::Collapsed);
 		}
 		else
 		{
 			UE_LOG(LogFishing, Warning, TEXT("[TutorialPanel] 回転計 Widget の生成に失敗しました（回転計なしで動作します）"));
 		}
 	}
+	if (RpmGauge)
+	{
+		if (APlayerController* OwningPlayer = GetOwningPlayer())
+		{
+			RpmGauge->SetOwningPlayer(OwningPlayer);
+		}
+		ApplyGaugeStyle();
+		RpmGauge->SetVisibility(ESlateVisibility::Collapsed);
+	}
 
 	// --- ペダル機体（Panel_PedalSpace が有ればそこへ全面で。無ければ回転計スペースがルートキャンバスのとき設計 px 位置へ） ---
-	if (PedalTrainerClass)
+	if (!PedalTrainer && PedalTrainerClass)
 	{
 		PedalTrainer = CreateWidget<UTutorialPedalTrainerWidget>(this, PedalTrainerClass);
 		if (PedalTrainer)
@@ -1181,11 +1212,11 @@ void UFishingTutorialPanelWidget::EnsureDesignerComponents()
 			{
 				PedalTrainer = nullptr;
 			}
-			if (PedalTrainer)
-			{
-				PedalTrainer->SetVisibility(ESlateVisibility::Collapsed);
-			}
 		}
+	}
+	if (PedalTrainer)
+	{
+		PedalTrainer->SetVisibility(ESlateVisibility::Collapsed);
 	}
 
 	// 暫定配置（実寸が取れる前は DesignSize と同じ倍率で置く。全面のままで大きな円として見えないようにする）
@@ -1271,11 +1302,15 @@ void UFishingTutorialPanelWidget::UpdateDesignerDynamicLayout()
 		{
 			GaugeFaceBorder->SetBrush(MakeRoundedBrush(FaceRadius, GaugeFaceColor, GaugeFaceOutlineColor, 3.0f * GaugeS));
 		}
-		PlaceAtCenter(RpmGauge, GaugeSize * 0.5f, GaugeSize, 7);
+		if (RpmGauge && RpmGauge->GetFName() != DesignerGaugeName)
+		{
+			PlaceAtCenter(RpmGauge, GaugeSize * 0.5f, GaugeSize, 7);
+		}
 	}
 
 	// --- ペダル機体（Panel_PedalSpace が無く、ルートキャンバスへ置いたときだけ設計 px の機体位置へ。全面のホストに載せた場合は触らない） ---
-	if (PedalTrainer && !Panel_PedalSpace && GaugeCanvas && GaugeCanvas == RootCanvas.Get())
+	if (PedalTrainer && PedalTrainer->GetFName() != DesignerPedalName
+		&& !Panel_PedalSpace && GaugeCanvas && GaugeCanvas == RootCanvas.Get())
 	{
 		PlaceAtCenter(PedalTrainer, MachineCenter * S, MachineDisplaySize * S, 3);
 	}
@@ -1881,102 +1916,91 @@ void UFishingTutorialPanelWidget::ApplyPreviewSample(ETutorialPanelPreview InSam
 		}
 	}
 
-	// 文案は GameMode の既定値と同じ言い回しの見本（ローカライズ収集対象。ゲーム中は使わない）
-	const FText DemoBadge = NSLOCTEXT("FishingTutorialPanel", "Preview.DemoBadge", "おてほん");
-	const FText PracticeBadge = NSLOCTEXT("FishingTutorialPanel", "Preview.PracticeBadge", "きみの ばん");
-	const FText GaugeLabel = NSLOCTEXT("FishingTutorialPanel", "Preview.GaugeLabel", "はやさ");
+	/** @brief プレビューにも各プレイ段階と同じ共有文案を使う。 */
+	static const FTutorialPromptTexts DefaultTexts;
+	const UFishingPromptData* PromptData = UFishingPromptData::GetDefaultPrompts();
+	const FTutorialPromptTexts& Texts = PromptData ? PromptData->Tutorial : DefaultTexts;
 
 	switch (InSample)
 	{
 	case ETutorialPanelPreview::ReadyDemo:
-		SetStageTitle(NSLOCTEXT("FishingTutorialPanel", "Preview.ReadyTitle", "じゅんびの れんしゅう"));
+		SetStageTitle(Texts.ReadyTitle);
 		ShowArmStage(true);
 		SetTargetLine(true, 0.2f);
 		SetArmDisplay(1.0f, true, 0.0f, false);
-		SetModeBadge(true, true, DemoBadge);
-		SetPromptCard(TEXT("PreviewReadyDemo"),
-			NSLOCTEXT("FishingTutorialPanel", "Preview.ReadyDemo.Headline", "おてほんを みよう"),
-			NSLOCTEXT("FishingTutorialPanel", "Preview.ReadyDemo.Subtitle", "てを ゆっくり おろすよ。"), ETutorialPromptTone::Neutral, false);
+		SetModeBadge(true, true, Texts.DemoBadge);
+		SetPromptCard(TEXT("PreviewReadyDemo"), Texts.Demo, Texts.ReadyDemo, ETutorialPromptTone::Neutral, false);
 		break;
 
 	case ETutorialPanelPreview::ReadyPractice:
-		SetStageTitle(NSLOCTEXT("FishingTutorialPanel", "Preview.ReadyTitle", "じゅんびの れんしゅう"));
+		SetStageTitle(Texts.ReadyTitle);
 		ShowArmStage(true);
 		SetTargetLine(true, 0.2f);
 		SetArmDisplay(0.15f, true, 0.0f, false);
-		SetModeBadge(true, false, PracticeBadge);
-		SetPromptCard(TEXT("PreviewReadyPractice"),
-			NSLOCTEXT("FishingTutorialPanel", "Preview.Practice.Headline", "きみの ばん！"),
-			NSLOCTEXT("FishingTutorialPanel", "Preview.ReadyPractice.Subtitle", "てを おろして そのまま まってね。"), ETutorialPromptTone::Practice, false);
+		SetModeBadge(true, false, Texts.PracticeBadge);
+		SetPromptCard(TEXT("PreviewReadyPractice"), Texts.Practice, Texts.ReadyPractice, ETutorialPromptTone::Practice, false);
 		break;
 
 	case ETutorialPanelPreview::HandUpDownDemo:
-		SetStageTitle(NSLOCTEXT("FishingTutorialPanel", "Preview.HandUpDownTitle", "てを あげたり おろしたり"));
+		SetStageTitle(Texts.HandUpDownTitle);
 		ShowArmStage(true);
 		SetEndMarkers(true);
 		SetArmDisplay(0.6f, true, 0.75f, true);
 		SetDirectionArrow(true, true);
-		SetModeBadge(true, true, DemoBadge);
-		SetPromptCard(TEXT("PreviewHandUpDownDemo"),
-			NSLOCTEXT("FishingTutorialPanel", "Preview.HandUpDownDemo.Headline", "おてほんを みよう"),
-			NSLOCTEXT("FishingTutorialPanel", "Preview.HandUpDownDemo.Subtitle", "はせんに あわせて、てを あげて おろすよ。"), ETutorialPromptTone::Neutral, false);
+		SetModeBadge(true, true, Texts.DemoBadge);
+		SetPromptCard(TEXT("PreviewHandUpDownDemo"), Texts.Demo, Texts.HandUpDownDemo, ETutorialPromptTone::Neutral, false);
 		break;
 
 	case ETutorialPanelPreview::HandUpDownNudge:
-		SetStageTitle(NSLOCTEXT("FishingTutorialPanel", "Preview.HandUpDownTitle", "てを あげたり おろしたり"));
+		SetStageTitle(Texts.HandUpDownTitle);
 		ShowArmStage(true);
 		SetEndMarkers(true);
 		SetArmDisplay(0.3f, true, 0.6f, true);
 		SetDirectionArrow(true, false);
-		SetModeBadge(true, false, PracticeBadge);
+		SetModeBadge(true, false, Texts.PracticeBadge);
 		SetPromptCard(TEXT("PreviewHandUpDownNudge"),
-			NSLOCTEXT("FishingTutorialPanel", "Preview.HandUpDownNudge.Headline", "はせんに あわせよう。"),
-			NSLOCTEXT("FishingTutorialPanel", "Preview.HandUpDownNudge.Subtitle", "すこし はやく てを うごかそう。"), ETutorialPromptTone::Nudge, false);
+			Texts.HandUpDownMatchGuide, Texts.HandUpDownBehindGuide, ETutorialPromptTone::Nudge, false);
 		break;
 
 	case ETutorialPanelPreview::ReelDemo:
-		SetStageTitle(NSLOCTEXT("FishingTutorialPanel", "Preview.ReelTitle", "ペダルを こごう"));
+		SetStageTitle(Texts.ReelTitle);
 		ShowGaugeStage(true);
 		SetGaugeThresholds(20.0f, 50.0f);
 		SetGaugeDisplayValue(35.0f, true);
 		SetPedalRotationInput(30.0f, true, true);
 		SetStreakDots(1);
-		SetGaugeLabel(GaugeLabel);
-		SetModeBadge(true, true, DemoBadge);
-		SetPromptCard(TEXT("PreviewReelDemo"),
-			NSLOCTEXT("FishingTutorialPanel", "Preview.ReelDemo.Headline", "おてほんを みよう"),
-			NSLOCTEXT("FishingTutorialPanel", "Preview.ReelDemo.Subtitle", "はやさを きもちに あわせて こごうよ。"), ETutorialPromptTone::Neutral, false);
+		SetGaugeLabel(Texts.ReelGaugeLabel);
+		SetModeBadge(true, true, Texts.DemoBadge);
+		SetPromptCard(TEXT("PreviewReelDemo"), Texts.Demo, Texts.ReelDemo, ETutorialPromptTone::Neutral, false);
 		break;
 
 	case ETutorialPanelPreview::ReelPassed:
-		SetStageTitle(NSLOCTEXT("FishingTutorialPanel", "Preview.ReelTitle", "ペダルを こごう"));
+		SetStageTitle(Texts.ReelTitle);
 		ShowGaugeStage(true);
 		SetGaugeThresholds(20.0f, 50.0f);
 		SetGaugeDisplayValue(35.0f, true);
 		SetStreakDots(2);
-		SetGaugeLabel(GaugeLabel);
-		SetPromptCard(TEXT("PreviewReelPassed"),
-			NSLOCTEXT("FishingTutorialPanel", "Preview.ReelPassed.Headline", "できた！"),
-			NSLOCTEXT("FishingTutorialPanel", "Preview.ReelPassed.Subtitle", "つぎは つりあげだよ。"), ETutorialPromptTone::Good, false);
+		SetGaugeLabel(Texts.ReelGaugeLabel);
+		SetPromptCard(TEXT("PreviewReelPassed"), Texts.Passed, Texts.ReelNext, ETutorialPromptTone::Good, false);
 		break;
 
 	case ETutorialPanelPreview::CatchingPractice:
-		SetStageTitle(NSLOCTEXT("FishingTutorialPanel", "Preview.CatchingTitle", "つりあげ"));
+		SetStageTitle(Texts.CatchingTitle);
 		ShowArmStage(true);
 		SetTargetLine(true, 0.95f);
 		SetArmDisplay(0.6f, true, 0.0f, false);
 		SetDirectionArrow(true, true);
-		SetModeBadge(true, false, PracticeBadge);
-		SetPromptCard(TEXT("PreviewCatchingPractice"),
-			NSLOCTEXT("FishingTutorialPanel", "Preview.Practice.Headline", "きみの ばん！"),
-			NSLOCTEXT("FishingTutorialPanel", "Preview.CatchingPractice.Subtitle", "てを あたまより うえへ あげよう。"), ETutorialPromptTone::Practice, false);
+		SetModeBadge(true, false, Texts.PracticeBadge);
+		SetPromptCard(TEXT("PreviewCatchingPractice"), Texts.Practice, Texts.CatchingPractice, ETutorialPromptTone::Practice, false);
 		break;
 
 	case ETutorialPanelPreview::DeviceWait:
+		SetStageTitle(Texts.ReadyTitle);
 		ShowArmStage(true);
-		SetPromptCard(TEXT("PreviewDeviceWait"),
-			NSLOCTEXT("FishingTutorialPanel", "Preview.DeviceWait.Headline", "うでの センサーを たしかめてね。"),
-			NSLOCTEXT("FishingTutorialPanel", "Preview.DeviceWait.Subtitle", "つながったら はじまるよ。"), ETutorialPromptTone::Device, false);
+		SetTargetLine(true, 0.2f);
+		SetArmDisplay(0.0f, false, 0.0f, false);
+		SetModeBadge(true, false, Texts.PracticeBadge);
+		SetPromptCard(TEXT("PreviewDeviceWait"), Texts.ArmDeviceWait, Texts.ReadyPractice, ETutorialPromptTone::Device, false);
 		break;
 
 	case ETutorialPanelPreview::None:
