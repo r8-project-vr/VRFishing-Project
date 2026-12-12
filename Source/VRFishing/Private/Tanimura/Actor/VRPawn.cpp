@@ -63,6 +63,22 @@ void AVRPawn::BeginPlay()
     }
     // 2026.11.30 Lee endーーー
 
+    /** @brief 2026.12.12 Lee start 従来の BeginPlay 内の初期化を正式開始時にも呼べるようにする。 */
+    StartFormalFishing();
+}
+
+void AVRPawn::StartFormalFishing()
+{
+    if (bFormalFishingStarted || AFishingTutorialGameMode::IsTutorialWorld(GetWorld())) {
+        return;
+    }
+    bFormalFishingStarted = true;
+
+    if (RodVisualizerComponent) {
+        RodVisualizerComponent->StartFishingVisuals();
+    }
+    /** @brief 2026.12.12 Lee end */
+
     // ステート変更イベントをバインド（初期ステート設定より前に登録する必要があります）
     if (StateManagerComponent) {
         StateManagerComponent->OnFishingStateChanged.AddUniqueDynamic(this, &AVRPawn::OnFishingStateChanged);
@@ -132,6 +148,12 @@ void AVRPawn::InjectReelWheelInput()
 
 void AVRPawn::StartNewSet()
 {
+    /** @brief 2026.12.12 Lee start 正式開始前は正式セットの開始を受け付けない。 */
+    if (!bFormalFishingStarted) {
+        return;
+    }
+    /** @brief 2026.12.12 Lee end */
+
     // 次のセットを準備状態（モード1）から開始する
     if (StateManagerComponent && ReadyStateComponent) {
         StateManagerComponent->ChangeState(ReadyStateComponent);

@@ -33,6 +33,10 @@ public:
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaSeconds) override;
 
+    /** @brief 2026.12.12 Lee start タイマー、釣果、運動成績、最初の魚を一度だけ初期化する。 */
+    void StartFormalFishing();
+    /** @brief 2026.12.12 Lee end */
+
     // セット完了を通知する（VRPawnから呼ばれる）
     void OnSetCompleted(bool bIsSuccess);
 
@@ -146,6 +150,10 @@ protected:
     FVector FishSpawnLocation = FVector::ZeroVector;
 
 private:
+    /** @brief 2026.12.12 Lee start 正式な釣りを開始済みの場合に true。 */
+    bool bFormalFishingStarted = false;
+    /** @brief 2026.12.12 Lee end */
+
     // 魚を生成する
     AFish* SpawnFish();
 
