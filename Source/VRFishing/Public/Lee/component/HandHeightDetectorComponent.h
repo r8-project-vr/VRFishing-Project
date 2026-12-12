@@ -68,7 +68,7 @@ public:
 
 	// ==================== 出力変数 ====================
 
-	/** @brief 手の高さ（0.0=下限 〜 1.0=上限）。カメラを基準に BottomOffset/TopOffset で正規化 */
+	/** @brief 手の高さ（0.0=下限 〜 1.0=上限）。対応する取得元に測定範囲があればその端点で正規化 */
 	UPROPERTY(BlueprintReadOnly, Category = "Height Detection")
 	float HandHeightPercent = 0.0f;
 
@@ -116,6 +116,16 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Height Detection")
 	bool GetEffectiveHandZCm(float& OutHandZCm) const;
 
+	/**
+	 * @brief このセンサの生存期間中、測定した端点を釣り用の正規化高さと速度に反映する。
+	 * @param InLowPercent 校正前の目盛りでの下限（0.0〜1.0）
+	 * @param InHighPercent 校正前の目盛りでの上限（0.0〜1.0）
+	 * @param bInUsesExternalData 測定に外部デバイスを使ったか。異なる取得元には適用しない
+	 * @return 有限かつ十分に離れた端点を適用した場合は true
+	 * @note ワールド座標、頭からの距離、cm/s の速度およびアセット設定は変更しない。
+	 */
+	bool SetSessionHeightCalibration(float InLowPercent, float InHighPercent, bool bInUsesExternalData);
+
 	// ==================== 外部データソース用 I/F ====================
 
 	/**
@@ -137,6 +147,12 @@ public:
 	bool IsUsingExternalData() const { return bUseExternalData; }
 
 private:
+	/** @brief 既存のセンサ計算が終わった後に、公開用の正規化高さと速度へ測定範囲を反映する */
+	void ApplySessionHeightCalibration(float DeltaTime);
+
+	/** @brief 取得元が測定時と同じときだけ元の高さを測定範囲で正規化する */
+	float GetCalibratedHandHeight(float InRawPercent, bool bInUsesExternalData) const;
+
 	/** 前フレームの手のワールド位置（速度計算用） */
 	FVector PreviousHandLocation = FVector::ZeroVector;
 
@@ -148,6 +164,16 @@ private:
 
 	/** PreviousHandPercent が有効か（最初のフレームは無効） */
 	bool bHasPreviousPercent = false;
+
+	/** @brief 現フレームの校正前の高さと、その取得元 */
+	float RawHandHeightPercent = 0.0f;
+	bool bPublishedFromExternalData = false;
+
+	/** @brief 測定範囲と、その範囲を適用する取得元 */
+	bool bHasSessionHeightCalibration = false;
+	bool bCalibrationUsesExternalData = false;
+	float CalibrationLowPercent = 0.0f;
+	float CalibrationHighPercent = 1.0f;
 
 	/** @brief 直近フレームの頭(カメラ)Z座標（GetHandHeightBelowHeadCm 用にキャッシュ） */
 	float CachedHeadZ = 0.0f;
