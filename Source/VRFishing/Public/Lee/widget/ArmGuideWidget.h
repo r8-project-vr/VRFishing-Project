@@ -109,8 +109,8 @@ struct FArmGuideInput
 
 /**
  * @brief 原図手臂（ユーザー提供 PNG を未加工のまま使う）を回転表示するガイド子 Widget（表示専用）。
- * @note WidgetTree を自己構築する純 C++ 子 Widget（Blueprint 資産不要）。
- *       FishFightMeterWidget が実行時に生成し、既存ルート CanvasPanel へ挿入する。
+ * @note デザイナーで作成された WidgetTree を使用し、ルートが無ければ C++ で構築する。
+ *       FishFightMeterWidget はデザイナーで配置した子を優先し、無ければ実行時に生成する。
  *       単独でも CreateWidget + ApplyGuideInput() でデモ表示できる。
  *       回転は「原図 alpha 下端円弧の最小二乗フィット中心」を pivot とし、
  *       実線（現在手）／破線（目標）の同軸 2 枚で構成する。補間・自前アニメは行わない。
@@ -127,7 +127,13 @@ protected:
 	/** @brief 初期化。WidgetTree にパネル・同軸 2 枚の腕 Image・提示テキスト群を構築する（ネイティブ初期化フック） */
 	virtual void NativeOnInitialized() override;
 
-	/** @brief 生成時処理。原図テクスチャ／破線マテリアルを brush へ適用し初回表示を同期する */
+	/** @brief デザイナーだけで腕の配置を同期し、編集可能な入力例を表示する。 */
+	virtual void NativePreConstruct() override;
+
+	/** @brief デザイナーに埋め込まれた場合も、Slate のプロパティ同期時に入力例を表示する。 */
+	virtual void SynchronizeProperties() override;
+
+	/** @brief 生成時に腕のブラシと配置を同期し、最後の実入力を反映する。 */
 	virtual void NativeConstruct() override;
 
 	/**
@@ -153,6 +159,9 @@ public:
 	/** @brief 最後に適用した入力のコピー（デバッグ確認用） */
 	UFUNCTION(BlueprintPure, Category = "ArmGuide")
 	FArmGuideInput GetLastInput() const { return LastInput; }
+
+	/** @brief デザイナーで配置した腕ガイドが実行時に利用できる構成かを返す。 */
+	bool HasDesignerLayout() const;
 
 	/**
 	 * @brief WBP デザイナー用テンプレート（ArmGuidePreview／ArmGuidePreviewText／ArmGuidePreviewSolid）のレイアウトを実
@@ -203,6 +212,12 @@ public:
 
 protected:
 	// ==================== 表示設定 ====================
+
+#if WITH_EDITORONLY_DATA
+	/** @brief デザイナーで描画する入力例。実行時の入力や状態には反映しない。 */
+	UPROPERTY(EditAnywhere, Category = "ArmGuide|Preview")
+	FArmGuideInput DesignerPreviewInput;
+#endif
 
 	/**
 	 * @brief パネル寸法の既定値（デザインキャンバス px）。
@@ -339,6 +354,17 @@ private:
 	/** @brief WidgetTree の構築（OnInitialized から 1 回だけ呼ぶ。RootWidget 未設定時のみ。エディタ預覧では RebuildWidget からも呼ぶ） */
 	void BuildWidgetTree();
 
+	/** @brief 実線を基準に破線の Canvas スロットと回転軸を揃える。描画順は各画像の設定を保つ。 */
+	void SynchronizeDesignerArmLayout();
+
+	/** @brief 実入力とデザイナー入力例の共通表示処理。入力の履歴は更新しない。 */
+	void UpdateGuideDisplay(const FArmGuideInput& InInput);
+
+#if WITH_EDITORONLY_DATA
+	/** @brief デザイナーの初期表示とプロパティ編集に、同じ入力例を反映する。 */
+	void ApplyDesignerPreview();
+#endif
+
 	/**
 	 * @brief 腕 2 枚のブラシを適用する（実線＝原図テクスチャ／破線＝同源 alpha の UI マテリアル）。
 	 * @note NativeConstruct と RebuildWidget（エディタ預覧）の共通部。アセット未導入時は警告を出して腕を非表示のままにする
@@ -398,42 +424,43 @@ private:
 	FArmGuideEmbeddedLayout EmbeddedLayout;
 	// 2026.12.01 Lee endーーー
 
-	// ==================== 自己構築ウィジェット参照 ====================
+	/** @brief ルートと子要素を C++ で生成したかを示す。 */
+	bool bUsesNativeWidgetTree = false;
 
 	/** @brief ルート全面キャンバス（FishFightMeterWidget のルートと同寸法になる） */
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
 	TObjectPtr<UCanvasPanel> RootCanvas = nullptr;
 
 	/** @brief 下部の丸角パネル本体 */
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
 	TObjectPtr<UBorder> PanelBorder = nullptr;
 
 	/** @brief パネル内容の絶対配置用キャンバス（腕エリア＋提示エリア） */
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
 	TObjectPtr<UCanvasPanel> GuideCanvas = nullptr;
 
 	/** @brief 提示エリアの縦積み（矢印／文案／残り時間） */
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
 	TObjectPtr<UVerticalBox> PromptBox = nullptr;
 
 	/** @brief 破線アーム（奥・目標。原図と同源 alpha の UI マテリアル） */
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
 	TObjectPtr<UImage> DashedArmImage = nullptr;
 
 	/** @brief 実線アーム（手前・現在手。原図テクスチャ） */
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
 	TObjectPtr<UImage> SolidArmImage = nullptr;
 
 	/** @brief 方向矢印テキスト（↑／↓のみ。待機中は非表示） */
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> ArrowText = nullptr;
 
 	/** @brief 行動提示テキスト */
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> PromptText = nullptr;
 
 	/** @brief 残り時間テキスト（上下運動のみ表示） */
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> TimerText = nullptr;
 
 	// ==================== 状態キャッシュ ====================
