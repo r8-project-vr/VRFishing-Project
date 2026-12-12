@@ -38,8 +38,18 @@ protected:
 	/** @brief 初期化。自前描画の器として空のルートキャンバスだけ用意する（根が無いと描画されないため） */
 	virtual void NativeOnInitialized() override;
 
+	/**
+	 * @brief Slate ウィジェットの再構築。エディタの預覧では NativeOnInitialized が呼ばれないため、
+	 *        Super が根を読む前に根が無ければここで作る（冪等。ゲーム中は構築済みで何もしない）
+	 */
+	virtual TSharedRef<SWidget> RebuildWidget() override;
+
 	/** @brief 自前描画。機体（背面ペダル → 機体 → 手前ペダル）の順に、層を進めながら前後関係を固定して描く */
 	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override;
+
+private:
+	/** @brief 根（子を持たないキャンバス）が無ければ作る。NativeOnInitialized と RebuildWidget の両方から呼ぶ（冪等） */
+	void EnsureRootCanvas();
 
 public:
 	// ==================== 表示 I/F（チュートリアル パネル 専用・純表示） ====================

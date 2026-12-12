@@ -81,6 +81,8 @@ void UHandHeightDetectorComponent::TickComponent(float DeltaTime, enum ELevelTic
 			}
 		}
 
+		ApplySessionHeightCalibration(DeltaTime);
+
 		// Debug 表示（外部データモード時）
 		if (bShowDebug && GEngine)
 		{
@@ -175,6 +177,8 @@ void UHandHeightDetectorComponent::TickComponent(float DeltaTime, enum ELevelTic
 	PreviousHandLocation = CurrentHandLocation;
 	bHasPreviousLocation = true;
 
+	ApplySessionHeightCalibration(DeltaTime);
+
 	// ==================== Debug 表示 ====================
 
 	if (bShowDebug && GEngine)
@@ -194,6 +198,67 @@ void UHandHeightDetectorComponent::TickComponent(float DeltaTime, enum ELevelTic
 
 		GEngine->AddOnScreenDebugMessage(1, 0.0f, StateColor, DebugMsg);
 	}
+}
+
+bool UHandHeightDetectorComponent::SetSessionHeightCalibration(
+	float InLowPercent, float InHighPercent, bool bInUsesExternalData)
+{
+	if (!FMath::IsFinite(InLowPercent) || !FMath::IsFinite(InHighPercent)
+		|| InLowPercent < 0.0f || InHighPercent > 1.0f || InHighPercent - InLowPercent <= UE_KINDA_SMALL_NUMBER)
+	{
+		return false;
+	}
+
+	bHasSessionHeightCalibration = true;
+	bCalibrationUsesExternalData = bInUsesExternalData;
+	CalibrationLowPercent = InLowPercent;
+	CalibrationHighPercent = InHighPercent;
+
+	/** @brief 現在の表示値だけに即時反映する。元の値と速度の差分基準は保持する */
+	if (bHasPreviousPercent)
+	{
+		HandHeightPercent = GetCalibratedHandHeight(RawHandHeightPercent, bPublishedFromExternalData);
+	}
+	HandPercentSpeed = 0.0f;
+	return true;
+}
+
+void UHandHeightDetectorComponent::ApplySessionHeightCalibration(float DeltaTime)
+{
+	const float LastRawPercent = RawHandHeightPercent;
+	const bool bSourceChanged = bPublishedFromExternalData != bUseExternalData;
+	RawHandHeightPercent = HandHeightPercent;
+	bPublishedFromExternalData = bUseExternalData;
+
+	if (!bHasSessionHeightCalibration)
+	{
+		return;
+	}
+
+	if (bSourceChanged)
+	{
+		HandPercentSpeed = 0.0f;
+	}
+	if (bPublishedFromExternalData != bCalibrationUsesExternalData)
+	{
+		return;
+	}
+
+	HandHeightPercent = GetCalibratedHandHeight(RawHandHeightPercent, bPublishedFromExternalData);
+	if (!bSourceChanged)
+	{
+		const float LastCalibratedPercent = GetCalibratedHandHeight(LastRawPercent, bPublishedFromExternalData);
+		HandPercentSpeed = (HandHeightPercent - LastCalibratedPercent) / FMath::Max(DeltaTime, SMALL_NUMBER);
+	}
+}
+
+float UHandHeightDetectorComponent::GetCalibratedHandHeight(float InRawPercent, bool bInUsesExternalData) const
+{
+	if (!bHasSessionHeightCalibration || bInUsesExternalData != bCalibrationUsesExternalData)
+	{
+		return InRawPercent;
+	}
+	return FMath::Clamp((InRawPercent - CalibrationLowPercent) / (CalibrationHighPercent - CalibrationLowPercent), 0.0f, 1.0f);
 }
 
 float UHandHeightDetectorComponent::GetHandHeightBelowHeadCm() const

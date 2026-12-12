@@ -20,6 +20,7 @@
 #include "Tanimura/Component/FishingStateManagerComponent.h"
 // 2026.11.30 Lee startーーー チュートリアル世界判定 ーーー
 #include "Lee/Actor/FishingTutorialGameMode.h"
+#include "Lee/Actor/FishingPreparationActor.h"
 // 2026.11.30 Lee endーーー
 #include "VRFishingLog.h"
 
@@ -54,12 +55,33 @@ void UFishingRodVisualizerComponent::BeginPlay()
 	// 止まったままになるが、チュートリアル世界では BP 側の再表示対策も不要と割り切る
 	if (AFishingTutorialGameMode::IsTutorialWorld(GetWorld()))
 	{
-		HideHandMeshes();
+		if (bHideHandMeshes || !AFishingPreparationActor::IsPreparing(GetWorld()))
+		{
+			HideHandMeshes();
+		}
+		bResumeTickOnFishingStart = IsComponentTickEnabled();
 		SetComponentTickEnabled(false);
 		UE_LOG(LogFishing, Log, TEXT("[RodView] チュートリアル世界のため竿の生成と Tick を抑止しました"));
 		return;
 	}
 	// 2026.11.30 Lee endーーー
+
+	StartFishingVisuals();
+}
+
+void UFishingRodVisualizerComponent::StartFishingVisuals()
+{
+	AActor* Owner = GetOwner();
+	if (!Owner || bFishingVisualsStarted || AFishingTutorialGameMode::IsTutorialWorld(GetWorld()))
+	{
+		return;
+	}
+
+	bFishingVisualsStarted = true;
+	if (bResumeTickOnFishingStart)
+	{
+		SetComponentTickEnabled(true);
+	}
 
 	// --- 実行時キャッシュの構築（カメラ / 状態マネージャ / センサ / 同期元コントローラ） ---
 	CachedCamera = Owner->FindComponentByClass<UCameraComponent>();

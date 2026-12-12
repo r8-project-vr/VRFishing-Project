@@ -13,6 +13,7 @@
 #include "Engine/Texture2D.h"
 #include "Fonts/SlateFontInfo.h"
 #include "Layout/Margin.h"
+#include "Lee/Actor/FishingPromptData.h"
 #include "Styling/CoreStyle.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Materials/MaterialInterface.h"
@@ -32,6 +33,17 @@ namespace
 UArmGuideWidget::UArmGuideWidget(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
+#if WITH_EDITORONLY_DATA
+	DesignerPreviewInput.Mode = EArmGuideMode::HandUpDown;
+	DesignerPreviewInput.bHandValid = true;
+	DesignerPreviewInput.HandPercent = 0.35f;
+	DesignerPreviewInput.bTargetValid = true;
+	DesignerPreviewInput.TargetPercent = 0.8f;
+	DesignerPreviewInput.ArrowState = EFishArrowState::MovingUp;
+	DesignerPreviewInput.bShowTimer = true;
+	DesignerPreviewInput.RemainingSeconds = 12.0f;
+#endif
+
 	// 原図テクスチャ／破線マテリアルをハード参照で既定指定する（パッケージ収集を保証するため）。
 	// アセット未導入時はここで警告ログのみで null になり、実行時は該当 Image を静かに非表示へ縮退する
 	static ConstructorHelpers::FObjectFinder<UTexture2D> TextureFinder(TEXT("/Game/UI/ArmGuide/T_ArmOriginal.T_ArmOriginal"));
@@ -52,25 +64,165 @@ void UArmGuideWidget::NativeOnInitialized()
 	Super::NativeOnInitialized();
 
 	// 二次構築対策：RootWidget が既にある（再初期化された）場合は壊さず流用する
-	if (!WidgetTree->RootWidget)
+	if (WidgetTree && !WidgetTree->RootWidget)
 	{
 		BuildWidgetTree();
 	}
 }
 
+void UArmGuideWidget::NativePreConstruct()
+{
+	Super::NativePreConstruct();
+
+#if WITH_EDITORONLY_DATA
+	ApplyDesignerPreview();
+#endif
+}
+
+void UArmGuideWidget::SynchronizeProperties()
+{
+	Super::SynchronizeProperties();
+
+#if WITH_EDITORONLY_DATA
+	ApplyDesignerPreview();
+#endif
+}
+
+#if WITH_EDITORONLY_DATA
+void UArmGuideWidget::ApplyDesignerPreview()
+{
+	if (!IsDesignTime() || !HasDesignerLayout())
+	{
+		return;
+	}
+
+	FArmGuideInput PreviewInput = DesignerPreviewInput;
+	if (PreviewInput.Mode == EArmGuideMode::Measurement)
+	{
+		if (const UFishingPromptData* PromptData = UFishingPromptData::GetDefaultPrompts())
+		{
+			const FHandRangePromptTexts& Texts = PromptData->Measurement;
+			PreviewInput.MeasurementStatusText = FText::GetEmpty();
+			/** @brief 残り時間は保持、残り時間のない破線は測定完了の表示例にする。 */
+			if (PreviewInput.bTargetValid && !PreviewInput.bShowTimer)
+			{
+				constexpr float SampleLow = 18.0f;
+				constexpr float SampleHigh = 76.0f;
+				PreviewInput.MeasurementPromptText = Texts.FormatResult(SampleLow, SampleHigh, SampleHigh - SampleLow);
+				switch (PreviewInput.ArrowState)
+				{
+				case EFishArrowState::WaitingAtTop:
+					PreviewInput.MeasurementStatusText = Texts.WaitAtTopText;
+					break;
+				case EFishArrowState::WaitingAtBottom:
+					PreviewInput.MeasurementStatusText = Texts.WaitAtBottomText;
+					break;
+				default:
+					PreviewInput.MeasurementStatusText = Texts.RetestText;
+					break;
+				}
+			}
+			else if (!PreviewInput.bHandValid)
+			{
+				PreviewInput.bShowTimer = false;
+				PreviewInput.MeasurementPromptText = Texts.WaitingSignalText;
+			}
+			else if (PreviewInput.bShowTimer)
+			{
+				PreviewInput.MeasurementPromptText = Texts.HoldStillText;
+			}
+			else if (!PreviewInput.bShowArrow)
+			{
+				PreviewInput.MeasurementPromptText = Texts.LiftBeforeLowerText;
+			}
+			else
+			{
+				const bool bMovingDown = PreviewInput.ArrowState == EFishArrowState::MovingDown;
+				PreviewInput.MeasurementPromptText = bMovingDown ? Texts.MoveDownText : Texts.MoveUpText;
+				PreviewInput.MeasurementStatusText = bMovingDown ? Texts.ComfortableLowText : Texts.ComfortableHighText;
+			}
+		}
+	}
+
+	ApplyArmBrushes();
+	SynchronizeDesignerArmLayout();
+	UpdateGuideDisplay(PreviewInput);
+}
+#endif
+
 void UArmGuideWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
 
+	// 腕 2 枚のブラシ（実線＝原図テクスチャ／破線＝マテリアル）
+	ApplyArmBrushes();
+	SynchronizeDesignerArmLayout();
+
+	// 初回同期：途中生成でも現在入力（既定は Hidden）を即時反映する
+	ApplyGuideInput(LastInput);
+}
+
+TSharedRef<SWidget> UArmGuideWidget::RebuildWidget()
+{
+	// エディタの預覧（WBP デザイナー／レベルビューポート）では有効な PlayerContext が無いため
+	// NativeOnInitialized／NativeConstruct が呼ばれず、木が空のまま描画されない。
+	// 根が無ければ Super が根を読む前にここで組み立て、ブラシを用意して最後の入力を反映する（冪等）。
+	// ゲーム中は Initialize→NativeOnInitialized で構築済みのため何もしない（本編 HUD の経路は不変）
+	if (!WidgetTree)
+	{
+		Initialize();
+	}
+	if (WidgetTree && !WidgetTree->RootWidget)
+	{
+		BuildWidgetTree();
+		ApplyArmBrushes();
+		ApplyGuideInput(LastInput);
+	}
+	return Super::RebuildWidget();
+}
+
+bool UArmGuideWidget::HasDesignerLayout() const
+{
+	return !bUsesNativeWidgetTree && WidgetTree && RootCanvas && WidgetTree->RootWidget.Get() == RootCanvas.Get()
+		&& PanelBorder && GuideCanvas && PromptBox && ArrowText && PromptText && TimerText
+		&& SolidArmImage && SolidArmImage->GetParent() == GuideCanvas.Get() && Cast<UCanvasPanelSlot>(SolidArmImage->Slot)
+		&& DashedArmImage && DashedArmImage->GetParent() == GuideCanvas.Get() && Cast<UCanvasPanelSlot>(DashedArmImage->Slot);
+}
+
+void UArmGuideWidget::SynchronizeDesignerArmLayout()
+{
+	if (bEmbedded || !HasDesignerLayout())
+	{
+		return;
+	}
+
+	const UCanvasPanelSlot* SolidSlot = CastChecked<UCanvasPanelSlot>(SolidArmImage->Slot);
+	UCanvasPanelSlot* DashedSlot = CastChecked<UCanvasPanelSlot>(DashedArmImage->Slot);
+	DashedSlot->SetLayout(SolidSlot->GetLayout());
+	DashedSlot->SetAutoSize(SolidSlot->GetAutoSize());
+	if (SolidSlot->GetAutoSize())
+	{
+		const auto BrushSize = SolidArmImage->GetBrush().GetImageSize();
+		DashedArmImage->SetDesiredSizeOverride(FVector2D(BrushSize.X, BrushSize.Y));
+	}
+	DashedArmImage->SetRenderTransformPivot(SolidArmImage->GetRenderTransformPivot());
+}
+
+void UArmGuideWidget::ApplyArmBrushes()
+{
+	bSolidArmBrushReady = false;
+	bDashedArmBrushReady = false;
+
 	// ---- 実線アーム：原図テクスチャをそのまま貼る（画素は無加工） ----
 	if (SolidArmImage)
 	{
-		if (ArmTexture)
+		bSolidArmBrushReady = !bUsesNativeWidgetTree && SolidArmImage->GetBrush().GetResourceObject();
+		if (!bSolidArmBrushReady && ArmTexture)
 		{
 			SolidArmImage->SetBrushFromTexture(ArmTexture);
 			bSolidArmBrushReady = true;
 		}
-		else
+		if (!bSolidArmBrushReady)
 		{
 			UE_LOG(LogFishing, Warning, TEXT("[ArmGuide] T_ArmOriginal が未導入のため実線アームを非表示にします（scripts/import_arm_assets.py を実行してください）"));
 		}
@@ -79,19 +231,17 @@ void UArmGuideWidget::NativeConstruct()
 	// ---- 破線アーム：同源 alpha の UI マテリアルを貼る ----
 	if (DashedArmImage)
 	{
-		if (DashedArmMaterial)
+		bDashedArmBrushReady = !bUsesNativeWidgetTree && DashedArmImage->GetBrush().GetResourceObject();
+		if (!bDashedArmBrushReady && DashedArmMaterial)
 		{
 			DashedArmImage->SetBrushFromMaterial(DashedArmMaterial);
 			bDashedArmBrushReady = true;
 		}
-		else
+		if (!bDashedArmBrushReady)
 		{
 			UE_LOG(LogFishing, Warning, TEXT("[ArmGuide] M_ArmGuideDashed が未生成のため破線アームを非表示にします（scripts/import_arm_assets.py を実行してください）"));
 		}
 	}
-
-	// 初回同期：途中生成でも現在入力（既定は Hidden）を即時反映する
-	ApplyGuideInput(LastInput);
 }
 // 2026.10.21 Lee endーーー
 
@@ -102,14 +252,18 @@ void UArmGuideWidget::ApplyGuideInput(const FArmGuideInput& InInput)
 	// Measurement は結果 3 行＋案内 1 行を狭い提示エリアへ収めるため縮小フォントを使い、
 	// 他モードへ戻るときは既定サイズへ復帰させる。同モード中の毎フレーム呼び出しでは何もしない
 	const bool bMeasurement = (InInput.Mode == EArmGuideMode::Measurement);
-	if (bMeasurement != (LastInput.Mode == EArmGuideMode::Measurement))
+	if (bUsesNativeWidgetTree && bMeasurement != (LastInput.Mode == EArmGuideMode::Measurement))
 	{
 		SetupTextStyle(PromptText, bMeasurement ? MeasurementPromptFontSize : PromptFontSize);
 		SetupTextStyle(TimerText, bMeasurement ? MeasurementTimerFontSize : TimerFontSize);
 	}
 
 	LastInput = InInput;
+	UpdateGuideDisplay(LastInput);
+}
 
+void UArmGuideWidget::UpdateGuideDisplay(const FArmGuideInput& InInput)
+{
 	if (!RootCanvas)
 	{
 		return;
@@ -276,7 +430,7 @@ void UArmGuideWidget::ApplyGuideInput(const FArmGuideInput& InInput)
 // 2026.10.22 Lee startーーー WBP テンプレート（デザイナー設定）の複写 ーーー
 void UArmGuideWidget::ApplyDesignerTemplate(const UBorder* PreviewPanel, const UTextBlock* PreviewText, const UImage* PreviewArm)
 {
-	if (!PanelBorder || !PromptBox)
+	if (!bUsesNativeWidgetTree || !PanelBorder || !PromptBox)
 	{
 		return;
 	}
@@ -414,6 +568,8 @@ namespace
 
 void UArmGuideWidget::BuildWidgetTree()
 {
+	bUsesNativeWidgetTree = true;
+
 	// ---- ルート：全面キャンバス（挿入先ルート Canvas と同寸法になる） ----
 	RootCanvas = ConstructTreeWidget<UCanvasPanel>(WidgetTree, UCanvasPanel::StaticClass(), TEXT("ArmGuideRootCanvas"));
 	WidgetTree->RootWidget = RootCanvas;

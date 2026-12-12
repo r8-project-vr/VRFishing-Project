@@ -6,6 +6,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/Pawn.h"
 #include "InputAction.h"
+#include "Lee/Actor/FishingPromptData.h"
 #include "Lee/widget/ArmGuideWidget.h"
 #include "Lee/component/HandRangeMeasurementComponent.h"
 #include "HandRangeTestPawn.generated.h"
@@ -18,14 +19,14 @@ class UWidgetComponent;
 /**
  * @brief 手部可動範囲測定の観察 Actor（地図配置用に APawn の型を保つ）。
  * @note 手・入力・追跡起点はすべて正式 Pawn（/Game/XRFramework/Blueprints/BP_XRPawn）が担い、
- *       本 Actor は所有も入力も持たない。正式 Pawn の既存センサ（UHandHeightDetectorComponent）と
+ *       本 Actor は所有されず、再測定入力だけを受け取る。正式 Pawn の既存センサ（UHandHeightDetectorComponent）と
  *       橋渡し（UArmTrackerBridgeComponent）を測定（UHandRangeMeasurementComponent）へ結び付け、
  *       結果をガイドパネルへ出すだけ。手位置の写像・マッピングはここでは一切行わない。
  * @note マップへそのまま配置して使う（Auto Possess は無効）。測定パラメータは配置インスタンスの
  *       HandRangeMeasurement コンポーネントで調整する。
  * @note 操作: A ボタン（IA_DebugTitleConfirm）またはキーボードの R で再測定（入力は消費しない）。
  */
-UCLASS()
+UCLASS(Blueprintable)
 class VRFISHING_API AHandRangeTestPawn : public APawn
 {
 	GENERATED_BODY()
@@ -36,9 +37,24 @@ public:
 
 	virtual void Tick(float DeltaTime) override;
 
+	/** @brief 開始時にこのパネルで測定するかを返す。 */
+	bool IsEnabledForMeasurement() const { return bEnabledForMeasurement; }
+
+	/** @brief 有効な測定結果が確定したか。再測定を始めると次の確定までは false */
+	UFUNCTION(BlueprintPure, Category = "HandRangeTest")
+	bool IsMeasurementComplete() const;
+
+	/** @brief 確定結果を正式センサへ適用し、測定表示・標本化・再測定入力を終了する */
+	void FinishMeasurement();
+
 protected:
+	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	/** @brief 無効時は測定・表示・入力のいずれも開始しない。 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "HandRangeTest|GuidePanel")
+	bool bEnabledForMeasurement = true;
 
 	// ==================== コンポーネント ====================
 
@@ -54,6 +70,14 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "HandRangeTest")
 	TObjectPtr<UWidgetComponent> GuideWidgetComponent;
 
+	/** @brief ガイドの Widget Blueprint。未設定なら従来のネイティブガイドを使う */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "HandRangeTest|GuidePanel")
+	TSubclassOf<UArmGuideWidget> GuideWidgetClass;
+
+	/** @brief 有効時は GuideWidget コンポーネントの編集済み位置・回転・倍率をそのまま使う */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "HandRangeTest|GuidePanel")
+	bool bUseGuideComponentTransform = false;
+
 	// ==================== 入力（再測定のみ） ====================
 
 	/**
@@ -66,54 +90,25 @@ protected:
 	// ==================== ガイドパネルの配置（基準ルートのローカル空間） ====================
 
 	/** @brief 基準ルートからパネルまでの前方距離 [cm] */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HandRangeTest|GuidePanel", meta = (ClampMin = "30.0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HandRangeTest|GuidePanel", meta = (EditCondition = "!bUseGuideComponentTransform", ClampMin = "30.0"))
 	float PanelDistanceAhead = 150.0f;
 
 	/** @brief パネルの上下オフセット [cm]（正 = 上） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HandRangeTest|GuidePanel")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HandRangeTest|GuidePanel", meta = (EditCondition = "!bUseGuideComponentTransform"))
 	float PanelOffsetUp = -20.0f;
 
 	/** @brief パネルの左右オフセット [cm]（正 = 右） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HandRangeTest|GuidePanel")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HandRangeTest|GuidePanel", meta = (EditCondition = "!bUseGuideComponentTransform"))
 	float PanelOffsetRight = 0.0f;
 
-	/** @brief パネルのワールド倍率（描画寸法 600x300 の 1px あたり [cm]。0.12 で約 72x36cm */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HandRangeTest|GuidePanel", meta = (ClampMin = "0.01"))
+	/** @brief パネルのワールド倍率（描画寸法 600x300 の 1px あたり [cm]。0.12 で約 72x36cm） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HandRangeTest|GuidePanel", meta = (EditCondition = "!bUseGuideComponentTransform", ClampMin = "0.01"))
 	float PanelWorldScale = 0.12f;
 
-	// ==================== 固定文案（測定モード・子ども向けひらがな） ====================
-
-	/** @brief 信号待ちの待機文案（ArmGuide 既定の待機文と同じ言い回し） */
-	FText WaitingSignalText = FText::FromString(TEXT("じゅんび ちゅう"));
-
-	/** @brief 下降中の動作文案（ArmGuide 既定の下降文と同じ言い回し） */
-	FText MoveDownText = FText::FromString(TEXT("おろしてね"));
-
-	/** @brief 上昇中の動作文案（ArmGuide 既定の上昇文と同じ言い回し） */
-	FText MoveUpText = FText::FromString(TEXT("あげてね"));
-
-	/** @brief 保持中の維持文案（ArmGuide 既定の保持文と同じ言い回し） */
-	FText HoldStillText = FText::FromString(TEXT("そのまま まってね"));
-
-	/** @brief 低点探索の最終行: 楽なところまで（どこまで下げるかはプレイヤーが選ぶ） */
-	FText ComfortableLowText = FText::FromString(TEXT("らくな とこまで"));
-
-	/** @brief 高点探索の最終行: 楽なところまで（どこまで上げるかはプレイヤーが選ぶ） */
-	FText ComfortableHighText = FText::FromString(TEXT("らくな とこまで"));
-
-	/** @brief 低点探索で目盛り下端にいるとき: これ以上下がれないので、上げてから下ろす（2 行で折り返す短文） */
-	FText LiftBeforeLowerText = FText::FromString(TEXT("あげて から おろしてね"));
-
-	/** @brief 完了時の最終行: 再測定の案内（折り返さない領域に収める短文） */
-	FText RetestText = FText::FromString(TEXT("AかRで さいど"));
-
-	/** @brief 往復ガイドが上端で手を待っているときの最終行（近づく方向と重測定の案内を 1 行で） */
-	FText WaitAtTopText = FText::FromString(TEXT("うえへ  A/R"));
-
-	/** @brief 往復ガイドが下端で手を待っているときの最終行（近づく方向と重測定の案内を 1 行で） */
-	FText WaitAtBottomText = FText::FromString(TEXT("したへ  A/R"));
-
 private:
+	/** @brief 開始時に共有アセットから取得した測定文案。未設定なら従来の既定文案を使う。 */
+	FHandRangePromptTexts MeasurementTexts;
+
 	/**
 	 * @brief ローカルの PlayerController が所有する正式 Pawn を探し、測定・表示・再測定入力を結び付ける。
 	 * @note 見つかるまでは毎フレーム試み、見つかったら 1 回だけ結び付ける（待ち時間中はログを出さない）。
@@ -151,6 +146,10 @@ private:
 	/** @brief 再測定を開始する。リセット対象が無ければ何もしない（A と R の同時押しで 2 回処理しない） */
 	void RestartMeasurement();
 
+	/** @brief 確定時のサンプル取得元を記憶する。確定後の断流や取得元の変化は既存結果に影響しない */
+	UFUNCTION()
+	void HandleMeasurementCompleted(const FHandRangeResult& Result);
+
 	/** @brief A ボタン（IA_DebugTitleConfirm）押下 */
 	void HandleRestartAction(const FInputActionInstance& Instance);
 
@@ -180,6 +179,12 @@ private:
 
 	/** @brief 正式 Pawn との結び付けが済んだか（1 回だけ行う） */
 	bool bObservationBound = false;
+
+	/** @brief 測定終了後に再測定入力や終了処理を重ねて実行しないための状態 */
+	bool bMeasurementFinished = false;
+
+	/** @brief 確定した結果の取得元が外部デバイスだったか */
+	bool bMeasurementUsedExternalData = false;
 
 	/** @brief 前フレームの測定フェーズ（完了の立ち上がり検出用） */
 	EHandRangePhase LastPhase = EHandRangePhase::Idle;

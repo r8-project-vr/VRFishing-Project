@@ -7,6 +7,7 @@
 #include "Tanimura/Component/FishingStateManagerComponent.h"
 #include "Tanimura/Component/FishingStateComponentBase.h"
 #include "Components/Image.h"
+#include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "Rendering/DrawElements.h"
 #include "Rendering/SlateLayoutTransform.h"
@@ -133,14 +134,18 @@ void URpmGaugeWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	}
 
 	// ---- 描画キャッシュの更新（サイズ／パラメータ変化時のみ再構築） ----
-	const FVector2f LocalSize(MyGeometry.GetLocalSize());
+	UpdateDrawCache(FVector2f(MyGeometry.GetLocalSize()));
+}
+
+void URpmGaugeWidget::UpdateDrawCache(const FVector2f& InLocalSize)
+{
 	const bool bSizeChanged =
-		(FMath::Abs(LocalSize.X - CachedGeometrySize.X) > 0.5f) ||
-		(FMath::Abs(LocalSize.Y - CachedGeometrySize.Y) > 0.5f);
+		(FMath::Abs(InLocalSize.X - CachedGeometrySize.X) > 0.5f) ||
+		(FMath::Abs(InLocalSize.Y - CachedGeometrySize.Y) > 0.5f);
 	const uint32 ParamsHash = ComputeDrawParamsHash();
 	if (bDrawCacheDirty || bSizeChanged || ParamsHash != CachedDrawParamsHash)
 	{
-		CachedGeometrySize = LocalSize;
+		CachedGeometrySize = InLocalSize;
 		CachedDrawParamsHash = ParamsHash;
 		RebuildDrawCache();
 	}
@@ -333,13 +338,31 @@ void URpmGaugeWidget::RefreshThresholds()
 	// Project Settings の実行中変更にも追従させたいので、CDO は毎回参照する。
 	RangeBaseRPM = ResolveRangeBaseRPM(TableMaxAnyDeviceRPM);
 
+	// 2026.12.03 Lee startーーー 外部指定の閾値（チュートリアル）が有効なら、ReelState の有無に依らず先に確定する ーーー
+	// エディタの預覧では ReelState が無いため、従来は暫定の満量程で return し、FitToSafeWindow の三色帯が
+	// 閾値なしで描かれていた（見本 35 RPM／適正 20〜50 でも全て速すぎ色）。有効な TutorialMinRPM／MaxRPM が
+	// あるときは暫定値で返らず、下の既存の量程（モード別）・三色のロジックへその値を渡す。
+	// 有効な指定が無いときは従来どおり（ReelState の読み取り／フォールバック／暫定満量程）
+	const bool bHasTutorialThresholds = (TutorialMinRPM > 0.0f && TutorialMaxRPM > 0.0f);
+	// 2026.12.03 Lee endーーー
+
 	if (!ReelState)
 	{
-		// ReelState 未就位でも目盛りが潰れないよう、表の基準から暫定の満量程を作る（Tick で再試行される）。
-		// FitToSafeWindow は閾値が無いと決められないため、ここでは表基準の暫定値で代用する
-		const float PlaceholderRangeMax = FMath::Max(RangeBaseRPM, KINDA_SMALL_NUMBER) * FMath::Max(RangeHeadroom, 1.0f);
-		DisplayRangeMaxRPM = bRoundRangeMaxToNiceValue ? SnapRangeMaxToNiceValue(PlaceholderRangeMax) : PlaceholderRangeMax;
-		return;
+		// 2026.12.03 Lee startーーー 外部指定が有効なら暫定満量程で返さず、下の量程ロジックへ進む ーーー
+		if (bHasTutorialThresholds)
+		{
+			SafeMinRPM = TutorialMinRPM;
+			SafeMaxRPM = FMath::Max(TutorialMaxRPM, SafeMinRPM);
+		}
+		else
+		// 2026.12.03 Lee endーーー
+		{
+			// ReelState 未就位でも目盛りが潰れないよう、表の基準から暫定の満量程を作る（Tick で再試行される）。
+			// FitToSafeWindow は閾値が無いと決められないため、ここでは表基準の暫定値で代用する
+			const float PlaceholderRangeMax = FMath::Max(RangeBaseRPM, KINDA_SMALL_NUMBER) * FMath::Max(RangeHeadroom, 1.0f);
+			DisplayRangeMaxRPM = bRoundRangeMaxToNiceValue ? SnapRangeMaxToNiceValue(PlaceholderRangeMax) : PlaceholderRangeMax;
+			return;
+		}
 	}
 
 	// 閾値の読み取りは共通ユーティリティへ一本化（0.25 秒間隔なので反射の名前検索コストは無視できる）
@@ -349,7 +372,10 @@ void URpmGaugeWidget::RefreshThresholds()
 	// 2026.09.11 Tanimura startーーーーーーーーーーーーーーーーーーーーーーーーーーー
 	// ホイール専用の下限を受け取る（SafeMinRPM の決定に使用）
 	float WheelMinRPM = 0.0f;
-	if (LeeReelRpm::ReadReelRPMThresholds(ReelState, MinRPM, WheelMaxRPM, StickMaxRPM, WheelMinRPM))
+	// 2026.12.03 Lee startーーー ReelState 未就位（エディタ預覧で外部指定のみ）のときは読み取らない ーーー
+	if (ReelState && LeeReelRpm::ReadReelRPMThresholds(ReelState, MinRPM, WheelMaxRPM, StickMaxRPM, WheelMinRPM))
+	//if (LeeReelRpm::ReadReelRPMThresholds(ReelState, MinRPM, WheelMaxRPM, StickMaxRPM, WheelMinRPM))
+	// 2026.12.03 Lee endーーー
 	//if (LeeReelRpm::ReadReelRPMThresholds(ReelState, MinRPM, WheelMaxRPM, StickMaxRPM))
 	// 2026.09.11 Tanimura endーーーーーーーーーーーーーーーーーーーーーーーーーーー
 	{
@@ -362,7 +388,10 @@ void URpmGaugeWidget::RefreshThresholds()
 		// デザイン側の clamp は従来どおり維持する（共通ユーティリティは clamp しないため）
 		SafeMaxRPM = FMath::Max(LeeReelRpm::ResolveJudgedMaxAllowedRPM(ReelState, WheelMaxRPM, StickMaxRPM), SafeMinRPM);
 	}
-	else
+	// 2026.12.03 Lee startーーー ReelState 未就位（外部指定のみで進んできた場合）はフォールバック警告を出さない ーーー
+	else if (ReelState)
+	//else
+	// 2026.12.03 Lee endーーー
 	{
 		// フォールバック：閾値が読み取れない場合はデザイン既定値で表示する
 		if (!bWarnedThresholdFallback)
@@ -714,6 +743,9 @@ void URpmGaugeWidget::SetTutorialDisplayValue(float InRPM, bool bActive)
 	{
 		GaugeState = LeeReelRpm::ClassifyRPM(SafeMinRPM, SafeMaxRPM, TutorialDisplayRPM);
 	}
+
+	// エディタの預覧では Tick による平滑追従が動かないため、針をここで同期的に確定させる（ゲーム中は何もしない）
+	ApplyPreviewNeedleImmediate(bActive ? TutorialDisplayRPM : 0.0f);
 }
 
 void URpmGaugeWidget::ClearTutorialDisplayValue()
@@ -721,6 +753,47 @@ void URpmGaugeWidget::ClearTutorialDisplayValue()
 	bTutorialDisplayOverride = false;
 	TargetRPMForNeedle = 0.0f;
 	bDecaying = false;
+
+	// 預覧では Tick が 0 へ戻してくれないため、ここで針を 0 へ確定させる（ゲーム中は何もしない）
+	ApplyPreviewNeedleImmediate(0.0f);
+}
+
+void URpmGaugeWidget::ApplyPreviewNeedleImmediate(float InRPM)
+{
+	// 設計時間（WBP デザイナー）または非ゲームワールド（レベルビューポートの預覧）に限る。
+	// ゲーム中は NativeTick の平滑追従が正式の経路のため触らない
+	const UWorld* World = GetWorld();
+	if (!IsDesignTime() && World && World->IsGameWorld())
+	{
+		return;
+	}
+
+	TargetRPMForNeedle = InRPM;
+	bDecaying = false;
+	bHasEverReceivedRPM = InRPM > 0.0f;
+	DisplayedRPM = FMath::Clamp(InRPM, 0.0f, FMath::Max(DisplayRangeMaxRPM, 0.0f));
+	NeedleAngleDeg = RPMToAngleDeg(DisplayedRPM);
+	if (Image_Needle)
+	{
+		Image_Needle->SetRenderTransformAngle(NeedleAngleDeg);
+		LastAppliedNeedleImageAngle = NeedleAngleDeg;
+	}
+}
+
+void URpmGaugeWidget::UpdatePreviewDrawCache(const FVector2D& InLocalSize)
+{
+	// 設計時間（WBP デザイナー）または非ゲームワールド（レベルビューポートの預覧）に限る。
+	// ゲーム中は NativeTick の更新が正式の経路のため触らない。寸法が確定する前（1px 以下）は何もしない
+	const UWorld* World = GetWorld();
+	if (!IsDesignTime() && World && World->IsGameWorld())
+	{
+		return;
+	}
+	if (InLocalSize.X <= 1.0 || InLocalSize.Y <= 1.0)
+	{
+		return;
+	}
+	UpdateDrawCache(FVector2f(InLocalSize));
 }
 
 void URpmGaugeWidget::SetTutorialThresholds(float InMinRPM, float InMaxRPM)

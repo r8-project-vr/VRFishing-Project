@@ -7,7 +7,9 @@
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
+#include "InputAction.h"
 #include "Kismet/GameplayStatics.h"
+#include "Lee/Actor/FishingPreparationActor.h"
 #include "Lee/component/ArmTrackerBridgeComponent.h"
 #include "Lee/component/FishingRodVisualizerComponent.h"
 #include "Lee/component/FishingStateHandUpDown.h"
@@ -58,6 +60,7 @@ AHandRangeTestPawn::AHandRangeTestPawn()
 	GuideWidgetComponent->SetDrawSize(GuidePanelDrawSize);
 	GuideWidgetComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	GuideWidgetComponent->SetWindowFocusable(false);
+	ApplyPanelTransform();
 
 	/** @brief 再測定だけを受け取る（A ボタン）。手の移動もマッピングも正式 Pawn に任せる */
 	static ConstructorHelpers::FObjectFinder<UInputAction> RestartActionFinder(
@@ -68,17 +71,46 @@ AHandRangeTestPawn::AHandRangeTestPawn()
 	}
 }
 
+void AHandRangeTestPawn::OnConstruction(const FTransform& Transform)
+{
+	Super::OnConstruction(Transform);
+	ApplyPanelTransform();
+
+#if WITH_EDITOR
+	if (GuideWidgetComponent && GetWorld() && !GetWorld()->IsGameWorld())
+	{
+		/** @brief レベルのビューポートで選択済みの Widget Blueprint をプレビューする */
+		GuideWidgetComponent->SetWidgetClass(GuideWidgetClass);
+	}
+#endif
+}
+
 void AHandRangeTestPawn::BeginPlay()
 {
 	Super::BeginPlay();
 
+	if (!IsEnabledForMeasurement())
+	{
+		SetActorTickEnabled(false);
+		RangeMeasurement->SetComponentTickEnabled(false);
+		GuideWidgetComponent->SetVisibility(false);
+		return;
+	}
+
+	if (const UFishingPromptData* PromptData = UFishingPromptData::GetDefaultPrompts())
+	{
+		MeasurementTexts = PromptData->Measurement;
+	}
+
 	ApplyPanelTransform();
+	RangeMeasurement->OnHandRangeCompleted.AddDynamic(this, &AHandRangeTestPawn::HandleMeasurementCompleted);
 }
 
 void AHandRangeTestPawn::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	/** @brief 自分で積んだ再測定入力だけを外す（正式 Pawn の入力スタックには触らない） */
 	ReleaseRestartInput();
+	RangeMeasurement->OnHandRangeCompleted.RemoveDynamic(this, &AHandRangeTestPawn::HandleMeasurementCompleted);
 
 	// パネルから Widget を外して参照を切る（所有 Player が無くなった後に残さない）
 	if (GuideWidgetComponent)
@@ -108,13 +140,53 @@ void AHandRangeTestPawn::TryBindFormalPawn()
 		return;
 	}
 
-	RangeMeasurement->BindExternalDependencies(Detector, Bridge);
-	StopFishingGameplay(FormalPawn);
+	if (!RangeMeasurement->BindExternalDependencies(Detector, Bridge))
+	{
+		return;
+	}
+
+	/** @brief 統合レベルの釣り状態と表示の切替は準備フローに任せる */
+	if (!AFishingPreparationActor::IsPreparing(GetWorld()))
+	{
+		StopFishingGameplay(FormalPawn);
+	}
 	SetupGuideWidget(PlayerController);
 	SetupRestartInput(PlayerController);
 
 	bObservationBound = true;
 	UE_LOG(LogFishing, Display, TEXT("[HandRangeTest] 正式 Pawn の観察を開始します: %s"), *FormalPawn->GetName());
+}
+
+bool AHandRangeTestPawn::IsMeasurementComplete() const
+{
+	return RangeMeasurement && RangeMeasurement->GetResult().bValid;
+}
+
+void AHandRangeTestPawn::FinishMeasurement()
+{
+	if (bMeasurementFinished || !IsMeasurementComplete())
+	{
+		return;
+	}
+
+	bMeasurementFinished = true;
+	RangeMeasurement->SetComponentTickEnabled(false);
+	SetActorTickEnabled(false);
+	ReleaseRestartInput();
+	if (GuideWidgetComponent)
+	{
+		GuideWidgetComponent->SetVisibility(false);
+		GuideWidgetComponent->SetWidget(nullptr);
+	}
+	GuideWidget = nullptr;
+
+	const FHandRangeResult Result = RangeMeasurement->GetResult();
+	UHandHeightDetectorComponent* Detector = RangeMeasurement->HandDetectorRef.Get();
+	if (!IsValid(Detector) || !Detector->SetSessionHeightCalibration(Result.LowPercentPoints / 100.0f,
+			Result.HighPercentPoints / 100.0f, bMeasurementUsedExternalData))
+	{
+		UE_LOG(LogFishing, Warning, TEXT("[HandRangeTest] 測定範囲を適用できないため既存の目盛りで続行します"));
+	}
 }
 
 void AHandRangeTestPawn::StopFishingGameplay(APawn* InFormalPawn)
@@ -177,8 +249,8 @@ void AHandRangeTestPawn::Tick(float DeltaTime)
 	{
 		const FHandRangeResult& Result = Snapshot.Result;
 		// 2 行構成（端点の往復 / 範囲）。運動の矢印と重測定の案内（最終行）の空間を確保する
-		ResultPromptText = FText::FromString(FString::Printf(TEXT("%.0f%% → %.0f%%\nはば %.0fpp"),
-			Result.LowPercentPoints, Result.HighPercentPoints, Result.RangePercentPoints));
+		ResultPromptText = MeasurementTexts.FormatResult(
+			Result.LowPercentPoints, Result.HighPercentPoints, Result.RangePercentPoints);
 		// ガイドは測った上端から待ち状態で始める（完了時は手が上端付近にいるため）。
 		// 上下限が一致する結果（方向閾値 0 で同一端点を測った場合）は往復の空間が無いため
 		// ガイドを無効化し、結果の表示だけにする（破線の往復が点で点滅しないように）
@@ -224,7 +296,15 @@ void AHandRangeTestPawn::SetupGuideWidget(APlayerController* InPlayerController)
 
 	// ネイティブ UI の初期化には有効な PlayerContext が要るため、パネルに World から生成させず
 	// 正式 Pawn を所有するローカル PlayerController から生成してから渡す
-	UArmGuideWidget* NewGuide = CreateWidget<UArmGuideWidget>(InPlayerController);
+	const TSubclassOf<UArmGuideWidget> WidgetClass = GuideWidgetClass
+		? GuideWidgetClass.Get()
+		: UArmGuideWidget::StaticClass();
+	UArmGuideWidget* NewGuide = CreateWidget<UArmGuideWidget>(InPlayerController, WidgetClass);
+	if (!NewGuide && GuideWidgetClass)
+	{
+		UE_LOG(LogFishing, Warning, TEXT("[HandRangeTest] 指定のガイドを生成できないため既定のガイドを使います"));
+		NewGuide = CreateWidget<UArmGuideWidget>(InPlayerController);
+	}
 	if (!NewGuide)
 	{
 		UE_LOG(LogFishing, Warning, TEXT("[HandRangeTest] ガイド Widget の生成に失敗しました"));
@@ -242,7 +322,7 @@ void AHandRangeTestPawn::SetupGuideWidget(APlayerController* InPlayerController)
 
 void AHandRangeTestPawn::ApplyPanelTransform() const
 {
-	if (!GuideWidgetComponent)
+	if (!GuideWidgetComponent || bUseGuideComponentTransform)
 	{
 		return;
 	}
@@ -272,6 +352,11 @@ void AHandRangeTestPawn::SetupRestartInput(APlayerController* InPlayerController
 	{
 		return;
 	}
+	const bool bIntegrated = AFishingPreparationActor::IsPreparing(GetWorld());
+	if (bIntegrated)
+	{
+		RestartInputComponent->Priority = 1;
+	}
 	RestartInputComponent->RegisterComponent();
 
 	/** @brief A ボタン（IA_DebugTitleConfirm）。入力は消費しないので正式 Pawn の処理を妨げない */
@@ -282,7 +367,20 @@ void AHandRangeTestPawn::SetupRestartInput(APlayerController* InPlayerController
 			.SetShouldConsume(false);
 	}
 
-	/** @brief キーボード R。入力は消費せず、共用の入力マッピングも変更しない（UInputComponent の BindKey を明示して呼ぶ） */
+	/** @brief 測定中のみ、同じ R キーでレベル側のタイトル復帰まで実行されるのを防ぐ。 */
+	if (bIntegrated)
+	{
+		if (const UInputAction* ReturnTitle = LoadObject<UInputAction>(nullptr, TEXT("/Game/Input/Actions/IA_ReturnTitle.IA_ReturnTitle")))
+		{
+			for (const ETriggerEvent Event : { ETriggerEvent::Started, ETriggerEvent::Triggered, ETriggerEvent::Completed })
+			{
+				RestartInputComponent->BindActionValueLambda(ReturnTitle, Event, [](const FInputActionValue&) {})
+					.SetShouldConsume(true);
+			}
+		}
+	}
+
+	/** @brief 共用の入力マッピングは変更せず、再測定の押下だけを受け取る。 */
 	FInputKeyBinding& KeyBinding = RestartInputComponent->UInputComponent::BindKey(
 		EKeys::R, IE_Pressed, this, &AHandRangeTestPawn::HandleRestartKey);
 	KeyBinding.bConsumeInput = false;
@@ -317,7 +415,7 @@ void AHandRangeTestPawn::HandleRestartKey()
 
 void AHandRangeTestPawn::RestartMeasurement()
 {
-	if (!RangeMeasurement)
+	if (bMeasurementFinished || !RangeMeasurement)
 	{
 		return;
 	}
@@ -330,7 +428,15 @@ void AHandRangeTestPawn::RestartMeasurement()
 	}
 
 	RangeMeasurement->ResetMeasurement();
+	LastPhase = EHandRangePhase::Idle;
+	bGuideActive = false;
 	UE_LOG(LogFishing, Display, TEXT("[HandRangeTest] 再測定を開始しました"));
+}
+
+void AHandRangeTestPawn::HandleMeasurementCompleted(const FHandRangeResult& Result)
+{
+	const UHandHeightDetectorComponent* Detector = RangeMeasurement->HandDetectorRef.Get();
+	bMeasurementUsedExternalData = Detector && Detector->IsUsingExternalData();
 }
 
 FArmGuideInput AHandRangeTestPawn::BuildGuideInput(const FHandRangeSnapshot& InSnapshot)
@@ -350,29 +456,29 @@ FArmGuideInput AHandRangeTestPawn::BuildGuideInput(const FHandRangeSnapshot& InS
 	{
 	case EHandRangePhase::Idle:
 		// 信号待ち: 腕も矢印も出さず、待機文案だけを出す
-		Input.MeasurementPromptText = WaitingSignalText;
+		Input.MeasurementPromptText = MeasurementTexts.WaitingSignalText;
 		break;
 
 	case EHandRangePhase::TrackingLow:
 		if (InSnapshot.bAtScaleBottom)
 		{
 			// これ以上下がれない位置にいる: 方向矢印ではなく「上げてから下ろす」へ誘導する
-			Input.MeasurementPromptText = LiftBeforeLowerText;
+			Input.MeasurementPromptText = MeasurementTexts.LiftBeforeLowerText;
 		}
 		else
 		{
 			Input.bShowArrow = true;
 			Input.ArrowState = EFishArrowState::MovingDown;
-			Input.MeasurementPromptText = MoveDownText;
-			Input.MeasurementStatusText = ComfortableLowText;
+			Input.MeasurementPromptText = MeasurementTexts.MoveDownText;
+			Input.MeasurementStatusText = MeasurementTexts.ComfortableLowText;
 		}
 		break;
 
 	case EHandRangePhase::TrackingHigh:
 		Input.bShowArrow = true;
 		Input.ArrowState = EFishArrowState::MovingUp;
-		Input.MeasurementPromptText = MoveUpText;
-		Input.MeasurementStatusText = ComfortableHighText;
+		Input.MeasurementPromptText = MeasurementTexts.MoveUpText;
+		Input.MeasurementStatusText = MeasurementTexts.ComfortableHighText;
 		break;
 
 	case EHandRangePhase::HoldingLow:
@@ -384,8 +490,8 @@ FArmGuideInput AHandRangeTestPawn::BuildGuideInput(const FHandRangeSnapshot& InS
 			const bool bIsLow = (InSnapshot.Phase == EHandRangePhase::HoldingLow);
 			Input.bShowArrow = true;
 			Input.ArrowState = bIsLow ? EFishArrowState::MovingDown : EFishArrowState::MovingUp;
-			Input.MeasurementPromptText = bIsLow ? MoveDownText : MoveUpText;
-			Input.MeasurementStatusText = bIsLow ? ComfortableLowText : ComfortableHighText;
+			Input.MeasurementPromptText = bIsLow ? MeasurementTexts.MoveDownText : MeasurementTexts.MoveUpText;
+			Input.MeasurementStatusText = bIsLow ? MeasurementTexts.ComfortableLowText : MeasurementTexts.ComfortableHighText;
 		}
 		else
 		{
@@ -394,7 +500,7 @@ FArmGuideInput AHandRangeTestPawn::BuildGuideInput(const FHandRangeSnapshot& InS
 			Input.TargetPercent = InSnapshot.HoldTargetPercent;
 			Input.bShowTimer = true;
 			Input.RemainingSeconds = InSnapshot.HoldRemainingSeconds;
-			Input.MeasurementPromptText = HoldStillText;
+			Input.MeasurementPromptText = MeasurementTexts.HoldStillText;
 		}
 		break;
 
@@ -402,7 +508,7 @@ FArmGuideInput AHandRangeTestPawn::BuildGuideInput(const FHandRangeSnapshot& InS
 		// 結果は信号が途切れても出し続ける（腕は手位置が有効な間だけ表示）。
 		// 破線は測った範囲を往復し、実線はセンサ値のまま（範囲へ挟まない）
 		Input.MeasurementPromptText = ResultPromptText;
-		Input.MeasurementStatusText = RetestText;
+		Input.MeasurementStatusText = MeasurementTexts.RetestText;
 		if (bGuideActive)
 		{
 			Input.bTargetValid = true;
@@ -413,11 +519,11 @@ FArmGuideInput AHandRangeTestPawn::BuildGuideInput(const FHandRangeSnapshot& InS
 			if (GuideArrowState == EFishArrowState::WaitingAtTop)
 			{
 				// 上端で手を待っている（既存 UI の口径: 待ち中は矢印を出さず短い案内を出す）
-				Input.MeasurementStatusText = WaitAtTopText;
+				Input.MeasurementStatusText = MeasurementTexts.WaitAtTopText;
 			}
 			else if (GuideArrowState == EFishArrowState::WaitingAtBottom)
 			{
-				Input.MeasurementStatusText = WaitAtBottomText;
+				Input.MeasurementStatusText = MeasurementTexts.WaitAtBottomText;
 			}
 			else
 			{

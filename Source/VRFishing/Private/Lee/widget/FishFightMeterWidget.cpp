@@ -161,6 +161,10 @@ void UFishFightMeterWidget::NativeConstruct()
 			ForceHideLegacyArrowControls();
 		}
 	}
+	else
+	{
+		ReleaseArmGuideWidget();
+	}
 	// 2026.10.21 Lee endーーー
 }
 
@@ -729,18 +733,21 @@ void UFishFightMeterWidget::EnsureArmGuideWidget()
 		return;
 	}
 
-	// 純 C++ 子 Widget を実行時生成する（BP 資産不要。デモは CreateWidget 単体でも可能）
-	UArmGuideWidget* NewGuide = CreateWidget<UArmGuideWidget>(this);
-	if (!NewGuide)
+	UCanvasPanel* HostCanvas = Cast<UCanvasPanel>(GetWidgetFromName(TEXT("ArmGuideHost")));
+	if (UWidget* DesignerPanel = GetWidgetFromName(TEXT("ArmGuidePanel")))
 	{
-		UE_LOG(LogFishing, Warning, TEXT("[FightMeter] ArmGuideWidget の生成に失敗しました"));
-		return;
+		UArmGuideWidget* DesignerGuide = Cast<UArmGuideWidget>(DesignerPanel);
+		if (DesignerGuide && HostCanvas && DesignerGuide->GetParent() == HostCanvas && DesignerGuide->HasDesignerLayout())
+		{
+			ArmGuideWidget = DesignerGuide;
+			return;
+		}
+		DesignerPanel->SetVisibility(ESlateVisibility::Collapsed);
 	}
 
 	// 2026.10.22 Lee startーーー 挿入先コンテナの解決（任意の ArmGuideHost → ルート Canvas の順） ーーー
 	// WBP 側に ArmGuideHost（任意名の CanvasPanel）があればそこへ入れる（位置・寸法はデザイナー制御
 	// であり、Host 自身の slot は触らない）。無ければ従来どおりルート CanvasPanel へ入れる（旧資産互換）
-	UCanvasPanel* HostCanvas = Cast<UCanvasPanel>(GetWidgetFromName(TEXT("ArmGuideHost")));
 	if (!HostCanvas)
 	{
 		HostCanvas = Cast<UCanvasPanel>(GetRootWidget());
@@ -749,7 +756,13 @@ void UFishFightMeterWidget::EnsureArmGuideWidget()
 	{
 		UE_LOG(LogFishing, Warning, TEXT("[FightMeter] ルートが CanvasPanel でないため ArmGuideWidget を挿入できません (Root=%s)"),
 			GetRootWidget() ? *GetRootWidget()->GetName() : TEXT("None"));
-		NewGuide->RemoveFromParent();
+		return;
+	}
+
+	UArmGuideWidget* NewGuide = CreateWidget<UArmGuideWidget>(this);
+	if (!NewGuide)
+	{
+		UE_LOG(LogFishing, Warning, TEXT("[FightMeter] ArmGuideWidget の生成に失敗しました"));
 		return;
 	}
 
@@ -790,12 +803,21 @@ void UFishFightMeterWidget::EnsureArmGuideWidget()
 
 void UFishFightMeterWidget::ReleaseArmGuideWidget()
 {
-	if (ArmGuideWidget)
+	UWidget* DesignerPanel = GetWidgetFromName(TEXT("ArmGuidePanel"));
+	if (DesignerPanel)
+	{
+		if (UArmGuideWidget* DesignerGuide = Cast<UArmGuideWidget>(DesignerPanel))
+		{
+			DesignerGuide->ApplyGuideInput(FArmGuideInput{});
+		}
+		DesignerPanel->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	if (ArmGuideWidget && ArmGuideWidget.Get() != DesignerPanel)
 	{
 		ArmGuideWidget->RemoveFromParent();
-		ArmGuideWidget = nullptr;
 		UE_LOG(LogFishing, Log, TEXT("[FightMeter] ArmGuideWidget を解放しました（旧 UI の可視性制御を BP 側へ戻します）"));
 	}
+	ArmGuideWidget = nullptr;
 }
 
 FArmGuideInput UFishFightMeterWidget::BuildArmGuideInput()

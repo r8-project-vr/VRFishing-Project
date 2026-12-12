@@ -1,4 +1,4 @@
-﻿// Copyright 2026 JEC ProjectVR TeamRehab. All Rights Reserved.
+// Copyright 2026 JEC ProjectVR TeamRehab. All Rights Reserved.
 
 
 #include "Tanimura/Component/FishingReelStateComponent.h"
@@ -6,6 +6,7 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Lee/Actor/FishingTutorialGameMode.h"
+#include "Lee/component/FishingTutorialComponent.h"
 #include "Tanimura/FishingGameModeBase.h"
 // 2026.08.20 Lee startーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 #include "VRFishingLog.h"
@@ -192,11 +193,16 @@ void UFishingReelStateComponent::SimulateReelByStick(FVector2D StickInput)
     // BP_XRPawn は AVRPawn::InjectReelStickInput を経由せず本関数を直接呼ぶため、実入口側で遮断する。
     // BP イベントと模擬自転車（仮想角度 θ 経由）の両方を止める。
     // 実機自転車の経路（BicycleBridge → ProcessDeviceCycle）は本関数を経由しないため影響しない
-    if (const UWorld* World = GetWorld()) {
-        if (World->GetAuthGameMode<AFishingTutorialGameMode>() != nullptr) {
-            return;
-        }
+    /** @brief 2026.12.12 Lee start: 本編前の準備でも模擬スティック入力を遮断する。 */
+    // if (const UWorld* World = GetWorld()) {
+    //     if (World->GetAuthGameMode<AFishingTutorialGameMode>() != nullptr) {
+    //         return;
+    //     }
+    // }
+    if (AFishingTutorialGameMode::IsTutorialWorld(GetWorld())) {
+        return;
     }
+    /** @brief 2026.12.12 Lee end: 模擬スティック入力の判定。 */
     // 2026.11.30 Lee endーーー
 
     // 2026.08.20 Lee startーーーーーーーーーーーーーーーーーーーーーーーーーーーー
@@ -260,13 +266,22 @@ void UFishingReelStateComponent::SimulateReelByWheel()
     // 2026.11.30 Lee startーーー チュートリアル世界はデスクトップ練習モードのときだけ受理 ーーー
     // BP_XRPawn は AVRPawn::InjectReelWheelInput を経由せず本関数を直接呼ぶため、実入口側で判定する。
     // TutorialDesktop=1（デスクトップ練習）のときだけホイール入力を通し、VR 実機モードでは無視する
-    if (const UWorld* World = GetWorld()) {
-        if (const AFishingTutorialGameMode* TutorialGameMode = World->GetAuthGameMode<AFishingTutorialGameMode>()) {
-            if (!TutorialGameMode->IsDesktopInput()) {
-                return;
-            }
+    /** @brief 2026.12.12 Lee start: 進行中のチュートリアルの入力モードで判定する。 */
+    // if (const UWorld* World = GetWorld()) {
+    //     if (const AFishingTutorialGameMode* TutorialGameMode = World->GetAuthGameMode<AFishingTutorialGameMode>()) {
+    //         if (!TutorialGameMode->IsDesktopInput()) {
+    //             return;
+    //         }
+    //     }
+    // }
+    const UWorld* World = GetWorld();
+    if (AFishingTutorialGameMode::IsTutorialWorld(World)) {
+        const UFishingTutorialComponent* Tutorial = UFishingTutorialComponent::FindActiveTutorial(World);
+        if (!Tutorial || !Tutorial->IsDesktopInput()) {
+            return;
         }
     }
+    /** @brief 2026.12.12 Lee end: デスクトップ練習の判定。 */
     // 2026.11.30 Lee endーーー
 
     // 2026.08.20 Lee startーーーーーーーーーーーーーーーーーーーーーーーーーーーー

@@ -7,6 +7,9 @@
 #include "Engine/GameInstance.h"
 #include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
+/** @brief 2026.12.12 Lee start 正式開始を保留する準備アクター。 */
+#include "Lee/Actor/FishingPreparationActor.h"
+/** @brief 2026.12.12 Lee end */
 #include "Takeuchi/Actor/Fish.h"
 #include "Tanimura/Actor/VRPawn.h"
 #include "Tanimura/Component/FishingStateManagerComponent.h"
@@ -27,6 +30,18 @@ void AFishingGameModeBase::BeginPlay()
 {
     Super::BeginPlay();
 
+    /** @brief 2026.12.12 Lee start 従来の BeginPlay 内の処理を正式開始まで保留できるようにする。 */
+    StartFormalFishing();
+}
+
+void AFishingGameModeBase::StartFormalFishing()
+{
+    if (bFormalFishingStarted || AFishingPreparationActor::IsPreparing(GetWorld())) {
+        return;
+    }
+    bFormalFishingStarted = true;
+    /** @brief 2026.12.12 Lee end */
+
     // 残り時間を初期表示する（BPのUIバインド用）
     RemainingTime = TotalGameTime;
     UpdateRemainingTimeText();
@@ -43,6 +58,12 @@ void AFishingGameModeBase::BeginPlay()
 
 void AFishingGameModeBase::Tick(float DeltaSeconds)
 {
+    /** @brief 2026.12.12 Lee start 準備中の練習ステートを正式な運動時間に含めない。 */
+    if (!bFormalFishingStarted) {
+        return;
+    }
+    /** @brief 2026.12.12 Lee end */
+
     Super::Tick(DeltaSeconds);
 
     // ゲーム終了後は時間を進めない
@@ -79,6 +100,12 @@ void AFishingGameModeBase::Tick(float DeltaSeconds)
 
 void AFishingGameModeBase::OnSetCompleted(bool bIsSuccess)
 {
+    /** @brief 2026.12.12 Lee start 正式開始前は釣果を記録しない。 */
+    if (!bFormalFishingStarted) {
+        return;
+    }
+    /** @brief 2026.12.12 Lee end */
+
     // 今回釣った魚はレベル加算前のレベルに対応する（成功するとレベルが上がるため）
     const int32 CaughtFishLevel = ExerciseLevel;
 
@@ -127,6 +154,12 @@ void AFishingGameModeBase::OnSetCompleted(bool bIsSuccess)
 
 void AFishingGameModeBase::StartNextSet()
 {
+    /** @brief 2026.12.12 Lee start 正式開始前の魚生成を防ぐ。 */
+    if (!bFormalFishingStarted) {
+        return;
+    }
+    /** @brief 2026.12.12 Lee end */
+
     // ゲーム終了後や時間切れ後は新しいセットを開始しない
     if (bIsGameOver || bIsTimeUp) {
         return;
@@ -146,6 +179,12 @@ void AFishingGameModeBase::StartNextSet()
 
 void AFishingGameModeBase::EndGame()
 {
+    /** @brief 2026.12.12 Lee start 正式開始前は終了処理を受け付けない。 */
+    if (!bFormalFishingStarted) {
+        return;
+    }
+    /** @brief 2026.12.12 Lee end */
+
     // 以後のセット開始を止める
     bIsGameOver = true;
 
@@ -262,6 +301,12 @@ FFishCatchRecord AFishingGameModeBase::GetCurrentSetFishRecord() const
 
 void AFishingGameModeBase::AddArmUpDownCount(int32 Count)
 {
+    /** @brief 2026.12.12 Lee start 練習回数を正式な運動成績に含めない。 */
+    if (!bFormalFishingStarted) {
+        return;
+    }
+    /** @brief 2026.12.12 Lee end */
+
     // 運動成績サブシステムへ委譲する（未取得時は何もしない）
     UFishingWorkoutStatsSubsystem* WorkoutStats = GetWorkoutStatsSubsystem();
     if (!WorkoutStats) {
@@ -272,6 +317,12 @@ void AFishingGameModeBase::AddArmUpDownCount(int32 Count)
 
 void AFishingGameModeBase::AddReelRevolutionCount(int32 Count)
 {
+    /** @brief 2026.12.12 Lee start 練習回数を正式な運動成績に含めない。 */
+    if (!bFormalFishingStarted) {
+        return;
+    }
+    /** @brief 2026.12.12 Lee end */
+
     // 運動成績サブシステムへ委譲する（未取得時は何もしない）
     UFishingWorkoutStatsSubsystem* WorkoutStats = GetWorkoutStatsSubsystem();
     if (!WorkoutStats) {

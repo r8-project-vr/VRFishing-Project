@@ -32,6 +32,10 @@ class VRFISHING_API AVRPawn : public APawn
 public:
     AVRPawn();
 
+    /** @brief 2026.12.12 Lee start 正式用の完了通知を接続し、初回の準備ステートに入る。 */
+    void StartFormalFishing();
+    /** @brief 2026.12.12 Lee end */
+
     // スティック入力発生時に呼び出すハンドラー
     UFUNCTION(BlueprintCallable, Category = "Fishing|Input")
     void InjectReelStickInput(FVector2D StickInput);
@@ -89,6 +93,10 @@ protected:
     // 2026.09.01 Lee endーーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 
 private:
+    /** @brief 2026.12.12 Lee start 正式用の初期化を一度だけ行うためのフラグ。 */
+    bool bFormalFishingStarted = false;
+    /** @brief 2026.12.12 Lee end */
+
     // 待機ステート完了時の通知を受け取るハンドラー
     UFUNCTION()
     void OnReadyStateCompleted(bool bIsSuccess);

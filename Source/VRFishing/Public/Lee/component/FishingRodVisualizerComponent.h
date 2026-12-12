@@ -40,6 +40,9 @@ public:
 
 	// --- UActorComponent overrides ---
 	virtual void BeginPlay() override;
+
+	/** @brief 正式な釣り竿と糸を一度だけ初期化する。 */
+	void StartFishingVisuals();
 	virtual void TickComponent(float DeltaTime, enum ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 	// ==================== スポーン設定 ====================
@@ -181,6 +184,8 @@ private:
 	// スポーン時の基礎姿勢（Location 固定・基礎回転）。Tick ではこれを書き続ける
 	FTransform CachedSpawnPose = FTransform::Identity;
 	bool bSpawnPoseCached = false;
+	bool bFishingVisualsStarted = false;
+	bool bResumeTickOnFishingStart = false;
 
 	// ピッチ追従の現在補正角 [度]（平滑化済み）
 	float CurrentPitchOffsetDeg = 0.0f;
