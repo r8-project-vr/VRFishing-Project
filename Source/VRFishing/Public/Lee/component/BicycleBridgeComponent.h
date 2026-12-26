@@ -110,6 +110,9 @@ public:
 	// 2026.10.29 Lee endーーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 
 private:
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FFishingBleReelTest;
+#endif
 	/** @brief オーナーからサブシステムを取得する（毎フレーム軽量取得） */
 	UFishingWiredDeviceSubsystem* FindSubsystem() const;
 

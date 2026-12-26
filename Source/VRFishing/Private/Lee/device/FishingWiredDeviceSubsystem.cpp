@@ -9,6 +9,9 @@
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/RunnableThread.h"
+#include "Lee/device/FishingBleHub.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Paths.h"
 
 #if PLATFORM_WINDOWS
 #include "ASerialLibControllerWin.h"
@@ -108,6 +111,28 @@ namespace
 		}));
 }
 
+static FAutoConsoleCommandWithWorldAndArgs GFishingBleCommand(
+	TEXT("Fishing.BLE"), TEXT("Scan | Bind Bike <index> | Clear Bike | Capture <seconds> | Status"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		UGameInstance* Instance = World ? World->GetGameInstance() : nullptr;
+		if (auto* Devices = Instance ? Instance->GetSubsystem<UFishingWiredDeviceSubsystem>() : nullptr)
+		{
+			Devices->RunBleCommand(Args);
+		}
+	}));
+
+void UFishingWiredDeviceSubsystem::RunBleCommand(const TArray<FString>& Args)
+{
+	if (!Ble)
+	{
+		UE_LOG(LogFishing, Warning, TEXT("[BLE] Enable bUseBle, disable bUseSimulator and restart PIE."));
+		return;
+	}
+	if (Args.IsEmpty() || Args[0].Equals(TEXT("Status"), ESearchCase::IgnoreCase)) { LogStatusReport(); }
+	else { Ble->Command(Args); }
+}
+
 void UFishingWiredDeviceSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
@@ -169,6 +194,15 @@ void UFishingWiredDeviceSubsystem::StartConnection()
 
 #if PLATFORM_WINDOWS
 	// --- 実機モード: 有効な種別ごとにワーカースレッドを起動（2 台同時接続） ---
+	if (Settings->bUseBle || FParse::Param(FCommandLine::Get(), TEXT("FishingBLE")))
+	{
+		BleWorld = GetWorld();
+		/** @brief BLE は自転車のみを起動し、腕の姿勢入力は既存の OpenXR 経路に任せる。 */
+		Ble = MakeShared<FFishingBleHub>(BleGeneration, Settings->bConnectBicycle,
+			FPaths::ProjectSavedDir() / TEXT("FishingBleWindows.ini"));
+		LogStatusReport();
+		return;
+	}
 	if (Settings->bConnectArmTracker)
 	{
 		StartDeviceWorker(EFishingWiredDeviceType::ArmTracker, Settings->ArmTrackerComPortOverride, DeviceSlots[0]);
@@ -189,6 +223,8 @@ void UFishingWiredDeviceSubsystem::StopConnection()
 		return;
 	}
 	bConnectionActive = false;
+	Ble.Reset();
+	BleWorld.Reset();
 	bSimulatorActive = false;
 
 	// スレッド停止（Stop 要求 → 完了待ち → 破棄。Magic_Project UDeviceThreadManager と同手順）
@@ -231,6 +267,10 @@ bool UFishingWiredDeviceSubsystem::IsSimulatorMode() const
 
 EFishingWiredDeviceState UFishingWiredDeviceSubsystem::GetDeviceState(EFishingWiredDeviceType DeviceType) const
 {
+	if (Ble)
+	{
+		return DeviceType == EFishingWiredDeviceType::Bicycle ? Ble->State() : EFishingWiredDeviceState::Idle;
+	}
 	if (!bConnectionActive)
 	{
 		return EFishingWiredDeviceState::Idle;
@@ -318,6 +358,7 @@ FBicycleMotionSample UFishingWiredDeviceSubsystem::GetLatestBicycleMotion()
 // 2026.10.29 Lee startーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 TArray<FBicycleCycleEventCore> UFishingWiredDeviceSubsystem::DrainBicycleCycleEvents()
 {
+	if (Ble) { return Ble->Drain(FPlatformTime::Seconds()).Events; }
 	const FDeviceWorkerSlot* Slot = FindSlot(EFishingWiredDeviceType::Bicycle);
 	if (Slot && Slot->Worker)
 	{
@@ -329,6 +370,7 @@ TArray<FBicycleCycleEventCore> UFishingWiredDeviceSubsystem::DrainBicycleCycleEv
 // 2026.10.29 Lee(8) startーーーーーーーーーーーーーーーーーーーーーーーーーーー
 FBicycleDrainResult UFishingWiredDeviceSubsystem::DrainBicycleState()
 {
+	if (Ble) { return Ble->Drain(FPlatformTime::Seconds()); }
 	const FDeviceWorkerSlot* Slot = FindSlot(EFishingWiredDeviceType::Bicycle);
 	if (Slot && Slot->Worker)
 	{
@@ -342,6 +384,11 @@ FBicycleDrainResult UFishingWiredDeviceSubsystem::DrainBicycleState()
 
 void UFishingWiredDeviceSubsystem::RequestDeviceCalibration()
 {
+	if (Ble)
+	{
+		UE_LOG(LogFishing, Warning, TEXT("[BLE] Device calibration is unavailable."));
+		return;
+	}
 #if PLATFORM_WINDOWS
 	const FDeviceWorkerSlot* Slot = FindSlot(EFishingWiredDeviceType::ArmTracker);
 	if (Slot && Slot->Worker)
@@ -355,6 +402,11 @@ void UFishingWiredDeviceSubsystem::RequestDeviceCalibration()
 
 void UFishingWiredDeviceSubsystem::LogStatusReport() const
 {
+	if (Ble)
+	{
+		UE_LOG(LogFishing, Display, TEXT("%s"), *Ble->Status());
+		return;
+	}
 	UE_LOG(LogFishing, Log, TEXT("[WiredDevice] ---- 状態レポート ----"));
 	UE_LOG(LogFishing, Log, TEXT("[WiredDevice] 接続処理: %s / モード: %s"),
 		bConnectionActive ? TEXT("開始済み") : TEXT("停止中"),
@@ -423,6 +475,17 @@ bool UFishingWiredDeviceSubsystem::HandleTicker(float DeltaTime)
 
 		StoreArmSample(Sample);
 		StoreBicycleSample(Sample);
+	}
+	else if (Ble)
+	{
+		if (BleWorld.Get() != GetWorld() || BleWorld.IsStale())
+		{
+			Ble->ResetWorld();
+			BleWorld = GetWorld();
+		}
+		const double Now = FPlatformTime::Seconds();
+		if (BleWorld.IsValid()) { Ble->Tick(Now); }
+		StoreBicycleMotion(Ble->Motion(Now));
 	}
 	else if (bConnectionActive)
 	{
@@ -653,6 +716,19 @@ void UFishingWiredDeviceSubsystem::DrawDebugStatus()
 		return;
 	}
 
+	if (Ble)
+	{
+		const UFishingWiredDeviceSettings* Settings = GetDefault<UFishingWiredDeviceSettings>();
+		const bool bInvertBike = Settings ? Settings->bInvertBicycleDirection : false;
+		const int32 CyclesPerRev = FMath::Clamp(Settings ? Settings->BicyclePulsesPerRevolution : 1, 1, 64);
+		const TArray<FFishingBleDebugLine> Lines = Ble->DebugLines(FPlatformTime::Seconds(), bInvertBike, CyclesPerRev);
+		for (int32 LineIndex = 0; LineIndex < Lines.Num(); ++LineIndex)
+		{
+			GEngine->AddOnScreenDebugMessage(50 + LineIndex, 0.0f, Lines[LineIndex].Color, Lines[LineIndex].Text);
+		}
+		return;
+	}
+
 	// 種別ごとに 1 行ずつ固定キーで上書き描画（キー 40=Arm / 41=Bike。ブリッジのデバッグ行 30/31 とは別枠）
 	for (int32 Index = 0; Index < 2; ++Index)
 	{
@@ -680,11 +756,18 @@ void UFishingWiredDeviceSubsystem::BroadcastStateIfChanged()
 			continue;
 		}
 
-		UE_LOG(LogFishing, Log, TEXT("[WiredDevice] %s 状態変化: %s → %s (COM%d)"),
-			GetDeviceTypeTag(Type),
-			GetDeviceStateTag(LastBroadcastStates[Index]),
-			GetDeviceStateTag(Current),
-			GetDeviceComPort(Type));
+		if (Ble)
+		{
+			UE_LOG(LogFishing, Log, TEXT("%s"), *Ble->Status());
+		}
+		else
+		{
+			UE_LOG(LogFishing, Log, TEXT("[WiredDevice] %s 状態変化: %s → %s (COM%d)"),
+				GetDeviceTypeTag(Type),
+				GetDeviceStateTag(LastBroadcastStates[Index]),
+				GetDeviceStateTag(Current),
+				GetDeviceComPort(Type));
+		}
 
 		LastBroadcastStates[Index] = Current;
 		OnStateChanged.Broadcast(Type, Current == EFishingWiredDeviceState::Connected, GetDeviceComPort(Type));
