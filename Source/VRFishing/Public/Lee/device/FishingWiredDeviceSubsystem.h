@@ -142,13 +142,23 @@ public:
 	/** @brief 両デバイスの詳細状態をログへ出力する（コンソールコマンド Fishing.DeviceStatus から呼ぶ） */
 	void LogStatusReport() const;
 
+	/** @brief 接続待ちを含む BLE 選択状態を返す。 */
+	bool IsBleMode() const { return Ble.IsValid(); }
+	void RunBleCommand(const TArray<FString>& Args);
+
 	/** @brief 接続状態変化イベント（状態が変わった直後にゲームスレッドで発火。デバイス種別ごと） */
 	UPROPERTY(BlueprintAssignable, Category = "Fishing|WiredDevice")
 	FOnWiredDeviceStateChanged OnStateChanged;
 
 private:
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FFishingBleReelTest;
+#endif
 	/** @brief ゲームスレッド定期処理（実機: サンプル複写+状態監視+画面デバッグ / 模擬: 模擬データ生成） */
 	bool HandleTicker(float DeltaTime);
+	TSharedPtr<class FFishingBleHub> Ble;
+	TWeakObjectPtr<UWorld> BleWorld;
+	uint32 BleGeneration = 0;
 
 	/** @brief 実機 1 デバイス分のワーカースレッドを生成・起動する（Win64 のみ実体あり） */
 	void StartDeviceWorker(EFishingWiredDeviceType DeviceType, int32 ComPortOverride, FDeviceWorkerSlot& Slot);

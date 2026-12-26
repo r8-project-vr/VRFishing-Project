@@ -24,6 +24,15 @@ public class VRFishing : ModuleRules
 		if (Target.Platform == UnrealTargetPlatform.Win64)
 		{
 			PublicDependencyModuleNames.AddRange(new string[] { "ASerialCom" });
+			/** @brief 選択済み SDK の C++/WinRT を Win64 のみに追加する。 */
+			if (Target.WindowsPlatform.WindowsSdkDir == null || Target.WindowsPlatform.WindowsSdkVersion == null)
+			{
+				throw new BuildException("Windows SDK is required for VRFishing BLE");
+			}
+			PublicSystemIncludePaths.Add(System.IO.Path.Combine(Target.WindowsPlatform.WindowsSdkDir,
+				"Include", Target.WindowsPlatform.WindowsSdkVersion, "cppwinrt"));
+			PublicSystemLibraries.Add("WindowsApp.lib");
+			bEnableExceptions = true;
 		}
 		// 2026.08.26 Lee endーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 		// 2026.08.24 Lee endーーーーーーーーーーーーーーーーーーーーーーーーーーーー

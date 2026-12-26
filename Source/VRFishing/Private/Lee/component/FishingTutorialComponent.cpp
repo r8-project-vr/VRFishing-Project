@@ -504,16 +504,18 @@ void UFishingTutorialComponent::ResolveInputMode()
 	const bool bStereoRender = RenderViewport && GEngine && GEngine->IsStereoscopic3D(RenderViewport);
 
 	UFishingWiredDeviceSubsystem* DeviceSubsystem = GetWiredDeviceSubsystem(this);
-	const bool bWiredHandshake = DeviceSubsystem
+	const bool bDeviceConnected = DeviceSubsystem
 		&& DeviceSubsystem->IsConnected()
 		&& !DeviceSubsystem->IsSimulatorMode();
 
 	// --- 3. 最終確定と根拠の記録（確定後の環境変化には追従しない。途中の切断は監視で扱う） ---
-	bDesktopInput = !(bStereoRender || bWiredHandshake);
-	UE_LOG(LogFishing, Display, TEXT("[Tutorial] 入力モード確定: %s（根拠: URL 未指定=自動判定／立体描画=%d／有線実接続=%d）"),
+	/** @brief BLE 接続完了を待つ間に自転車ブリッジが無効になるのを防ぐ。 */
+	const bool bBleSelected = DeviceSubsystem && DeviceSubsystem->IsBleMode();
+	bDesktopInput = !(bStereoRender || bDeviceConnected || bBleSelected);
+	UE_LOG(LogFishing, Display, TEXT("[Tutorial] 入力モード確定: %s（根拠: URL 未指定=自動判定／立体描画=%d／機器接続=%d／BLE=%d）"),
 		bDesktopInput ? TEXT("デスクトップ") : TEXT("実機"),
 		bStereoRender ? 1 : 0,
-		bWiredHandshake ? 1 : 0);
+		bDeviceConnected ? 1 : 0, bBleSelected ? 1 : 0);
 }
 
 // ==================== 段の進行 ====================

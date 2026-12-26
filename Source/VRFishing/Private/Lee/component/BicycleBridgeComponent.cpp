@@ -112,8 +112,9 @@ void UBicycleBridgeComponent::TickDevice(UFishingWiredDeviceSubsystem* Subsystem
 		FString DebugMsg;
 		if (!Motion.bValid)
 		{
-			DebugMsg = FString::Printf(TEXT("[BicycleBridge] 復号快照無し (状態フレーム未受信) | COM%d"),
-				Subsystem->GetDeviceComPort(EFishingWiredDeviceType::Bicycle));
+			DebugMsg = Subsystem->IsBleMode() ? TEXT("[BicycleBridge] BLE | 状態フレーム未受信") :
+				FString::Printf(TEXT("[BicycleBridge] 復号快照無し (状態フレーム未受信) | COM%d"),
+					Subsystem->GetDeviceComPort(EFishingWiredDeviceType::Bicycle));
 		}
 		else
 		{

@@ -60,6 +60,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Config, Category = "模擬データ", meta = (ConfigRestartRequired = "true"))
 	bool bUseSimulator = true;
 
+	/** @brief Windows の実機入力を BLE に切り替える。模擬モードを優先する。 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Config, Category = "BLE")
+	bool bUseBle = false;
+
 	/** @brief 模擬データ: 各往復の下端保持時間 [秒]。Ready 状態の RequiredWaitTime(既定 2 秒) + α に合わせる */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Config, Category = "模擬データ", meta = (ClampMin = "0.5"))
 	float SimBottomHoldSeconds = 2.5f;
